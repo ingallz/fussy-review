@@ -2,10 +2,15 @@ import os
 import time
 import logging
 import threading
+from typing import TypeVar
 import google.genai as genai
 import google.genai.types as genai_types
+import tenacity
+from pydantic import BaseModel
 from config import GEMINI_API_KEY, MODEL_HIERARCHY, RPM_LIMITS, TRANSIENT_ERROR_KEYWORDS
 from schemas import AgentReviewResult
+
+T = TypeVar("T", bound=BaseModel)
 
 _log = logging.getLogger(__name__)
 
@@ -63,55 +68,70 @@ def get_client() -> genai.Client:
     return _client
 
 
+def is_transient_error(exc: BaseException) -> bool:
+    msg = str(exc).lower()
+    return any(err in msg for err in TRANSIENT_ERROR_KEYWORDS)
+
+
 def gemini(
     system_prompt: str,
     user_content: str,
     agent_name: str = "",
     max_retries: int = 4,
     client: genai.Client | None = None,
-) -> AgentReviewResult:
-    """Send a review request to Gemini, retrying with backoff and deranking
+    response_schema: type[T] = AgentReviewResult,
+) -> T:
+    """Send a request to Gemini, retrying with backoff and deranking
     to the next model in MODEL_HIERARCHY on transient/rate-limit/not-found errors.
 
+    Non-transient errors (e.g. invalid request, auth failure) are raised immediately.
     Raises the last exception if max_retries is exhausted without a deranked
     model available.
     """
-    # ponytail: reset to initial default model for each agent/rule run
-    current_model = DEFAULT_MODEL
     prefix = f"[{agent_name}] " if agent_name else ""
     client = client or get_client()
+    # ponytail: reset to initial default model for each agent/rule run
+    current_model = DEFAULT_MODEL
+    attempt_count = 0
 
-    for attempt in range(max_retries + 1):
+    def wait_strategy(retry_state: tenacity.RetryCallState) -> float:
+        if get_next_deranked_model(current_model):
+            return 0.0
+        return 5.0 * (2 ** (retry_state.attempt_number - 1))
+
+    def before_sleep(retry_state: tenacity.RetryCallState) -> None:
+        nonlocal current_model
+        exc = retry_state.outcome.exception()
+        _log.warning(f"{prefix}Attempt {retry_state.attempt_number} failed with model {current_model}: {str(exc)[:200]}")
+        next_model = get_next_deranked_model(current_model)
+        if next_model:
+            current_model = next_model
+            _log.info(f"{prefix}Retrying immediately with deranked model {current_model}...")
+        else:
+            _log.warning(f"{prefix}Waiting {retry_state.next_action.sleep:.1f}s before retry...")
+
+    @tenacity.retry(
+        retry=tenacity.retry_if_exception(is_transient_error),
+        wait=wait_strategy,
+        stop=tenacity.stop_after_attempt(max_retries + 1),
+        before_sleep=before_sleep,
+        reraise=True,
+    )
+    def _attempt() -> T:
+        nonlocal attempt_count
+        attempt_count += 1
         enforce_rate_limit(current_model)
-        try:
-            _log.info(f"{prefix}Sending request using model: {current_model} (attempt {attempt + 1})")
-            response = client.models.generate_content(
-                model=current_model,
-                contents=user_content,
-                config=genai_types.GenerateContentConfig(
-                    system_instruction=system_prompt,
-                    response_mime_type="application/json",
-                    response_schema=AgentReviewResult,
-                    http_options=genai_types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
-                ),
-            )
-            return AgentReviewResult.model_validate_json(response.text)
-        except Exception as exc:
-            msg = str(exc)
-            _log.warning(f"{prefix}Attempt {attempt + 1} failed with model {current_model}: {msg[:200]}")
+        _log.info(f"{prefix}Sending request using model: {current_model} (attempt {attempt_count})")
+        response = client.models.generate_content(
+            model=current_model,
+            contents=user_content,
+            config=genai_types.GenerateContentConfig(
+                system_instruction=system_prompt,
+                response_mime_type="application/json",
+                response_schema=response_schema,
+                http_options=genai_types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
+            ),
+        )
+        return response_schema.model_validate_json(response.text)
 
-            is_transient_or_rate_or_notfound = any(
-                err in msg.lower() for err in TRANSIENT_ERROR_KEYWORDS
-            )
-            next_model = get_next_deranked_model(current_model) if is_transient_or_rate_or_notfound else None
-            if next_model:
-                current_model = next_model
-                _log.info(f"{prefix}Retrying immediately with deranked model {current_model}...")
-                continue
-
-            if attempt < max_retries:
-                wait_sec = 5.0 * (2 ** attempt)
-                _log.warning(f"{prefix}Waiting {wait_sec:.1f}s before retry...")
-                time.sleep(wait_sec)
-            else:
-                raise exc
+    return _attempt()

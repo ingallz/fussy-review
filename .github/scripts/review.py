@@ -7,37 +7,59 @@ and posts inline comments on specific code lines.
 
 import sys
 from concurrent.futures import ThreadPoolExecutor
-from config import PR_NUMBER, REPO, GITHUB_TOKEN, MAX_DIFF_CHARS, AGENTS, PROMPTS_DIR, MAX_CONCURRENT_AGENTS
+from dataclasses import dataclass
+from config import PR_NUMBER, REPO, GITHUB_TOKEN, MAX_DIFF_CHARS, AGENTS, PROMPTS_DIR, MAX_CONCURRENT_AGENTS, CATEGORY_EMOJI
 from github_service import gh_get_diff, gh_post_review
 from diff_parser import parse_diff, map_comments_to_positions, split_diff_into_chunks
 from ai_service import gemini
 from scope_resolver import get_enclosing_scopes
 
 
-def run_agent(i, slug, label, chunk_idx, num_chunks, total_agents, diff_files, user_msg):
+@dataclass
+class ReviewContext:
+    chunk_idx: int
+    num_chunks: int
+    total_agents: int
+    diff_files: list
+    user_msg: str
+
+
+def format_comment_body(category: str, review_comment: str, agent_label: str) -> str:
+    emoji = CATEGORY_EMOJI.get(category, "💡")
+    return f"{emoji} **[{agent_label}]** {review_comment}"
+
+
+def run_agent(i, slug, label, ctx: ReviewContext):
     prompt_path = PROMPTS_DIR / f"{slug}.md"
-    agent_display = f"{label} (Part {chunk_idx}/{num_chunks})" if num_chunks > 1 else label
+    agent_display = f"{label} (Part {ctx.chunk_idx}/{ctx.num_chunks})" if ctx.num_chunks > 1 else label
 
     print(f"\n  --------------------------------------------------")
-    print(f"  🤖 [Rule {i+1}/{total_agents}] Running agent: {agent_display}")
+    print(f"  🤖 [Rule {i+1}/{ctx.total_agents}] Running agent: {agent_display}")
     print(f"  --------------------------------------------------")
     try:
         system_prompt = prompt_path.read_text()
     except OSError as exc:
-        print(f"    ⚠️  [Rule {i+1}/{total_agents}] Failed to read prompt {prompt_path}: {exc}", file=sys.stderr)
+        print(f"    ⚠️  [Rule {i+1}/{ctx.total_agents}] Failed to read prompt {prompt_path}: {exc}", file=sys.stderr)
         return
     try:
-        result = gemini(system_prompt, user_msg, agent_name=agent_display)
+        result = gemini(system_prompt, ctx.user_msg, agent_name=agent_display)
         print(f"    Got {len(result.reviews)} review(s)")
     except Exception as exc:
-        print(f"    ⚠️  [Rule {i+1}/{total_agents}] {agent_display} agent failed: {exc}", file=sys.stderr)
+        print(f"    ⚠️  [Rule {i+1}/{ctx.total_agents}] {agent_display} agent failed: {exc}", file=sys.stderr)
         return
 
-    comments = map_comments_to_positions(diff_files, result, label)
+    comments = [
+        {
+            "path": comment["path"],
+            "position": comment["position"],
+            "body": format_comment_body(comment["category"], comment["review_comment"], label),
+        }
+        for comment in map_comments_to_positions(ctx.diff_files, result)
+    ]
     if comments:
         print(f"    Posting {len(comments)} inline comment(s)…")
         try:
-            gh_post_review(comments)
+            gh_post_review(REPO, PR_NUMBER, GITHUB_TOKEN, comments)
         except Exception as exc:
             print(f"    ⚠️  Failed to post review: {exc}", file=sys.stderr)
     else:
@@ -79,12 +101,11 @@ def process_chunk(chunk, chunk_idx, num_chunks, total_agents):
 
     scope_context = get_scope_context(diff_files)
     user_msg = f"{scope_context}Review the following code diff:\n\n```diff\n{chunk}\n```"
+    ctx = ReviewContext(chunk_idx, num_chunks, total_agents, diff_files, user_msg)
 
     with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_AGENTS) as executor:
         futures = [
-            executor.submit(
-                run_agent, i, slug, label, chunk_idx, num_chunks, total_agents, diff_files, user_msg
-            )
+            executor.submit(run_agent, i, slug, label, ctx)
             for i, (slug, label) in enumerate(AGENTS)
         ]
         for future in futures:
@@ -95,7 +116,7 @@ def main():
     validate_required_env()
 
     print(f"Fetching diff for PR #{PR_NUMBER} in {REPO}…")
-    diff = gh_get_diff()
+    diff = gh_get_diff(REPO, PR_NUMBER, GITHUB_TOKEN)
     diff_len = len(diff)
 
     chunks = split_diff_into_chunks(diff, MAX_DIFF_CHARS)

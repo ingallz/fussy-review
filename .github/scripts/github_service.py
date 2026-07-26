@@ -4,7 +4,6 @@ import sys
 import time
 import urllib.request
 import urllib.error
-from config import REPO, PR_NUMBER, GITHUB_TOKEN
 
 HTTP_TIMEOUT_SECONDS = 120
 GET_MAX_RETRIES = 3
@@ -53,29 +52,29 @@ def _gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: d
             raise
 
 
-def gh_get_diff() -> str:
+def gh_get_diff(repo: str, pr_number: str, github_token: str) -> str:
     """Fetch PR diff from GitHub REST API."""
-    url = f"https://api.github.com/repos/{REPO}/pulls/{PR_NUMBER}"
+    url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}"
     return _gh_request(url, headers={
-        "Authorization": f"Bearer {GITHUB_TOKEN}",
+        "Authorization": f"Bearer {github_token}",
         "Accept": "application/vnd.github.v3.diff",
         "X-GitHub-Api-Version": "2022-11-28",
     }, max_retries=GET_MAX_RETRIES).decode()
 
 
-def gh_post_review(comments: list[dict]) -> None:
+def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[dict]) -> None:
     """Post inline review comments using the Pull Request Review API."""
     if not comments:
         print("  No comments to post.")
         return
-    url = f"https://api.github.com/repos/{REPO}/pulls/{PR_NUMBER}/reviews"
+    url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}/reviews"
     body = {
         "body": "",
         "event": "COMMENT",
         "comments": comments,
     }
     _gh_request(url, data=json.dumps(body).encode(), method="POST", headers={
-        "Authorization": f"Bearer {GITHUB_TOKEN}",
+        "Authorization": f"Bearer {github_token}",
         "Accept": "application/vnd.github+json",
         "Content-Type": "application/json",
         "X-GitHub-Api-Version": "2022-11-28",
@@ -83,11 +82,11 @@ def gh_post_review(comments: list[dict]) -> None:
     print(f"  Posted review with {len(comments)} inline comment(s).")
 
 
-def gh_post_issue_comment(body: str) -> None:
+def gh_post_issue_comment(repo: str, pr_number: str, github_token: str, body: str) -> None:
     """Post a regular issue comment."""
-    url = f"https://api.github.com/repos/{REPO}/issues/{PR_NUMBER}/comments"
+    url = f"https://api.github.com/repos/{repo}/issues/{pr_number}/comments"
     _gh_request(url, data=json.dumps({"body": body}).encode(), method="POST", headers={
-        "Authorization": f"Bearer {GITHUB_TOKEN}",
+        "Authorization": f"Bearer {github_token}",
         "Accept": "application/vnd.github+json",
         "Content-Type": "application/json",
         "X-GitHub-Api-Version": "2022-11-28",

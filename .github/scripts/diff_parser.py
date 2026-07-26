@@ -1,7 +1,6 @@
 import logging
 import re
 
-from config import CATEGORY_EMOJI
 from schemas import AgentReviewResult
 
 _log = logging.getLogger(__name__)
@@ -121,7 +120,6 @@ def parse_diff(diff_text: str) -> list[DiffFile]:
 def map_comments_to_positions(
     diff_files: list[DiffFile],
     ai_result: AgentReviewResult,
-    agent_label: str,
 ) -> list[dict]:
     """Map AI lineContent to diff positions for inline comments."""
     comments = []
@@ -155,13 +153,11 @@ def map_comments_to_positions(
         file_path, position = matches[min(idx, len(matches) - 1)]
         used_indices[normalized] = idx + 1
 
-        category_emoji = CATEGORY_EMOJI.get(review.category, "💡")
-
-        body = f"{category_emoji} **[{agent_label}]** {review.review_comment}"
         comments.append({
             "path": file_path,
             "position": position,
-            "body": body,
+            "category": review.category,
+            "review_comment": review.review_comment,
         })
 
     return comments
