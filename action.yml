@@ -11,21 +11,31 @@ inputs:
     description: "Max characters per diff chunk (larger diffs are automatically split into chunks and reviewed sequentially)"
     required: false
     default: "35000"
+  pr_number:
+    description: "PR number to review (required when triggered via workflow_dispatch; auto-detected on pull_request events)"
+    required: false
+    default: ""
 
 runs:
   using: "composite"
   steps:
+    - name: Cache pip dependencies
+      uses: actions/cache@v4
+      with:
+        path: ~/.cache/pip
+        key: ${{ runner.os }}-pip-${{ hashFiles(format('{0}/requirements.txt', github.action_path)) }}
+
     - name: Install dependencies
       shell: bash
-      run: pip install tenacity google-genai pydantic tree-sitter tree-sitter-python tree-sitter-javascript tree-sitter-typescript tree-sitter-go --quiet
+      run: pip install --quiet --break-system-packages -r ${{ github.action_path }}/requirements.txt
 
     - name: Run 5-agent code review
       shell: bash
       env:
         GEMINI_API_KEY: ${{ env.GEMINI_API_KEY }}
-        GITHUB_TOKEN:   ${{ env.GITHUB_TOKEN }}
+        GITHUB_TOKEN:   ${{ github.token }}
         GITHUB_REPOSITORY: ${{ github.repository }}
-        PR_NUMBER:      ${{ github.event.pull_request.number }}
+        PR_NUMBER:      ${{ inputs.pr_number || github.event.pull_request.number }}
         GEMINI_MODEL:   ${{ inputs.model }}
         MAX_DIFF_CHARS: ${{ inputs.max_diff_chars }}
       run: python ${{ github.action_path }}/.github/scripts/review.py

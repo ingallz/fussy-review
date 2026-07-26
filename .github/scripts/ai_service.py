@@ -1,9 +1,10 @@
 import os
 import time
 import logging
+import threading
 import google.genai as genai
 import google.genai.types as genai_types
-from config import GEMINI_API_KEY, MODEL_HIERARCHY, RPM_LIMITS
+from config import GEMINI_API_KEY, MODEL_HIERARCHY, RPM_LIMITS, TRANSIENT_ERROR_KEYWORDS
 from schemas import AgentReviewResult
 
 _log = logging.getLogger(__name__)
@@ -11,10 +12,14 @@ _log = logging.getLogger(__name__)
 DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 REQUEST_TIMEOUT_MS = 120_000  # 2 minutes
 last_request_time = 0.0
+_rate_limit_lock = threading.Lock()
 
 
 def get_rate_limit_delay(model: str) -> float:
     rpm = RPM_LIMITS.get(model, 10)
+    if rpm <= 0:
+        _log.warning(f"Invalid RPM limit ({rpm}) for model {model}; falling back to 10.")
+        rpm = 10
     return 60.0 / rpm
 
 
@@ -36,21 +41,25 @@ def get_next_deranked_model(current_model: str) -> str | None:
 def enforce_rate_limit(model: str):
     global last_request_time
     delay = get_rate_limit_delay(model)
-    elapsed = time.time() - last_request_time
-    if elapsed < delay:
-        wait = delay - elapsed
-        _log.info(f"⏳ Rate limiting: waiting {wait:.1f}s before request (model: {model})")
-        time.sleep(wait)
-    last_request_time = time.time()
+    with _rate_limit_lock:
+        elapsed = time.time() - last_request_time
+        if elapsed < delay:
+            wait = delay - elapsed
+            _log.info(f"⏳ Rate limiting: waiting {wait:.1f}s before request (model: {model})")
+            time.sleep(wait)
+        last_request_time = time.time()
 
 
 _client: genai.Client | None = None
+_client_lock = threading.Lock()
 
 
 def get_client() -> genai.Client:
     global _client
     if _client is None:
-        _client = genai.Client(api_key=GEMINI_API_KEY)
+        with _client_lock:
+            if _client is None:
+                _client = genai.Client(api_key=GEMINI_API_KEY)
     return _client
 
 
@@ -61,6 +70,12 @@ def gemini(
     max_retries: int = 4,
     client: genai.Client | None = None,
 ) -> AgentReviewResult:
+    """Send a review request to Gemini, retrying with backoff and deranking
+    to the next model in MODEL_HIERARCHY on transient/rate-limit/not-found errors.
+
+    Raises the last exception if max_retries is exhausted without a deranked
+    model available.
+    """
     # ponytail: reset to initial default model for each agent/rule run
     current_model = DEFAULT_MODEL
     prefix = f"[{agent_name}] " if agent_name else ""
@@ -86,8 +101,7 @@ def gemini(
             _log.warning(f"{prefix}Attempt {attempt + 1} failed with model {current_model}: {msg[:200]}")
 
             is_transient_or_rate_or_notfound = any(
-                err in msg.lower()
-                for err in ("429", "resource_exhausted", "504", "503", "gateway timeout", "timed out", "timeout", "404", "not found")
+                err in msg.lower() for err in TRANSIENT_ERROR_KEYWORDS
             )
             next_model = get_next_deranked_model(current_model) if is_transient_or_rate_or_notfound else None
             if next_model:

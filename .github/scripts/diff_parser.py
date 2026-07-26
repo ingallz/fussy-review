@@ -1,9 +1,12 @@
 import logging
 import re
 
+from config import CATEGORY_EMOJI
 from schemas import AgentReviewResult
 
 _log = logging.getLogger(__name__)
+
+NEW_FILE_PATH_PREFIX = "+++ b/"
 
 
 # ponytail: splits unified diff into chunks by file boundaries (diff --git)
@@ -96,8 +99,8 @@ def parse_diff(diff_text: str) -> list[DiffFile]:
             current_hunk_header = ""
             current_hunk_lines = []
             hunks = []
-        elif line.startswith("+++ b/"):
-            current_path = line[6:]
+        elif line.startswith(NEW_FILE_PATH_PREFIX):
+            current_path = line[len(NEW_FILE_PATH_PREFIX):]
         elif line.startswith("@@ "):
             if current_hunk_lines:
                 hunks.append(DiffHunk(current_hunk_header, current_hunk_lines))
@@ -130,7 +133,7 @@ def map_comments_to_positions(
             for raw_line in hunk.lines:
                 pos += 1
                 if raw_line.startswith("+"):
-                    normalized = raw_line.strip().replace("  ", " ")
+                    normalized = re.sub(r"\s+", " ", raw_line.strip())
                     if normalized not in line_map:
                         line_map[normalized] = []
                     line_map[normalized].append((diff_file.path, pos))
@@ -139,10 +142,10 @@ def map_comments_to_positions(
     used_indices: dict[str, int] = {}
 
     for review in ai_result.reviews:
-        line = review.lineContent
+        line = review.line_content
         if not line or not line.strip().startswith("+"):
             continue
-        normalized = line.strip().replace("  ", " ")
+        normalized = re.sub(r"\s+", " ", line.strip())
         matches = line_map.get(normalized, [])
         if not matches:
             _log.debug(f"  Skipping hallucinated line: {line[:60]}")
@@ -152,12 +155,9 @@ def map_comments_to_positions(
         file_path, position = matches[min(idx, len(matches) - 1)]
         used_indices[normalized] = idx + 1
 
-        category_emoji = {
-            "bug": "🐛", "security": "🔒", "performance": "⚡",
-            "style": "🎨", "suggestion": "💡",
-        }.get(review.category, "💡")
+        category_emoji = CATEGORY_EMOJI.get(review.category, "💡")
 
-        body = f"{category_emoji} **[{agent_label}]** {review.reviewComment}"
+        body = f"{category_emoji} **[{agent_label}]** {review.review_comment}"
         comments.append({
             "path": file_path,
             "position": position,
