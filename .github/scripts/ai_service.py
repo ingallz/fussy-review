@@ -9,6 +9,7 @@ from schemas import AgentReviewResult
 _log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
+REQUEST_TIMEOUT_MS = 120_000  # 2 minutes
 last_request_time = 0.0
 
 
@@ -43,26 +44,40 @@ def enforce_rate_limit(model: str):
     last_request_time = time.time()
 
 
-_client = genai.Client(api_key=GEMINI_API_KEY)
+_client: genai.Client | None = None
 
 
-def gemini(system_prompt: str, user_content: str, agent_name: str = "", max_retries: int = 4) -> AgentReviewResult:
+def get_client() -> genai.Client:
+    global _client
+    if _client is None:
+        _client = genai.Client(api_key=GEMINI_API_KEY)
+    return _client
+
+
+def gemini(
+    system_prompt: str,
+    user_content: str,
+    agent_name: str = "",
+    max_retries: int = 4,
+    client: genai.Client | None = None,
+) -> AgentReviewResult:
     # ponytail: reset to initial default model for each agent/rule run
     current_model = DEFAULT_MODEL
     prefix = f"[{agent_name}] " if agent_name else ""
+    client = client or get_client()
 
     for attempt in range(max_retries + 1):
         enforce_rate_limit(current_model)
         try:
             _log.info(f"{prefix}Sending request using model: {current_model} (attempt {attempt + 1})")
-            response = _client.models.generate_content(
+            response = client.models.generate_content(
                 model=current_model,
                 contents=user_content,
                 config=genai_types.GenerateContentConfig(
                     system_instruction=system_prompt,
                     response_mime_type="application/json",
                     response_schema=AgentReviewResult,
-                    http_options=genai_types.HttpOptions(timeout=1_000_000),  # 1000 seconds
+                    http_options=genai_types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
                 ),
             )
             return AgentReviewResult.model_validate_json(response.text)

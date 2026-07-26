@@ -9,11 +9,11 @@ MAX_DIFF_CHARS = int(os.environ.get("MAX_DIFF_CHARS", "35000"))
 PROMPTS_DIR    = Path(__file__).parent.parent / "prompts"
 
 AGENTS = [
-    ("readability",    "Readability"),
-    ("correctness",    "Correctness"),
-    ("maintainability","Maintainability"),
-    ("performance",    "Performance & Scalability"),
     ("reliability",    "Reliability & Security"),
+    ("performance",    "Performance & Scalability"),
+    ("maintainability","Maintainability"),
+    ("correctness",    "Correctness"),
+    ("readability",    "Readability"),
 ]
 
 MODEL_HIERARCHY = [

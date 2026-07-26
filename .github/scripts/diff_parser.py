@@ -1,4 +1,6 @@
 import logging
+import re
+
 from schemas import AgentReviewResult
 
 _log = logging.getLogger(__name__)
@@ -23,13 +25,13 @@ def split_diff_into_chunks(diff_text: str, max_chars: int) -> list[str]:
     current_chunk = []
     current_len = 0
 
-    for fd in file_diffs:
-        if current_len + len(fd) > max_chars and current_chunk:
+    for file_diff in file_diffs:
+        if current_len + len(file_diff) > max_chars and current_chunk:
             chunks.append("".join(current_chunk))
             current_chunk = []
             current_len = 0
-        current_chunk.append(fd)
-        current_len += len(fd)
+        current_chunk.append(file_diff)
+        current_len += len(file_diff)
 
     if current_chunk:
         chunks.append("".join(current_chunk))
@@ -44,7 +46,6 @@ class DiffHunk:
 
     def get_modified_line_numbers(self) -> list[int]:
         """Extract 1-indexed line numbers of added (+) lines in the new file."""
-        import re
         match = re.search(r"\+(\d+)(?:,(\d+))?", self.header)
         if not match:
             return []
@@ -125,6 +126,7 @@ def map_comments_to_positions(
     for diff_file in diff_files:
         pos = 0
         for hunk in diff_file.hunks:
+            pos += 1  # the "@@ ... @@" hunk header line itself occupies a diff position
             for raw_line in hunk.lines:
                 pos += 1
                 if raw_line.startswith("+"):

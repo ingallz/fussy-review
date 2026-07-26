@@ -6,7 +6,6 @@ and posts inline comments on specific code lines.
 """
 
 import sys
-import time
 from config import PR_NUMBER, REPO, MAX_DIFF_CHARS, AGENTS, PROMPTS_DIR
 from github_service import gh_get_diff, gh_post_review
 from diff_parser import parse_diff, map_comments_to_positions, split_diff_into_chunks
@@ -54,8 +53,6 @@ def main():
         user_msg = f"{scope_context}Review the following code diff:\n\n```diff\n{chunk}\n```"
 
         for i, (slug, label) in enumerate(AGENTS):
-            if i > 0 or chunk_idx > 1:
-                time.sleep(10)
             prompt_path = PROMPTS_DIR / f"{slug}.md"
             system_prompt = prompt_path.read_text()
             agent_display = f"{label} (Part {chunk_idx}/{num_chunks})" if num_chunks > 1 else label
