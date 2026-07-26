@@ -48,6 +48,12 @@ name: Multi-Agent PR Review
 on:
   pull_request:
     types: [opened, synchronize, reopened]
+  workflow_dispatch:
+    inputs:
+      pr_number:
+        description: "PR number to review"
+        required: true
+        type: number
 
 permissions:
   contents: read
@@ -58,41 +64,34 @@ jobs:
   review:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - name: Checkout repository
+        uses: actions/checkout@v4
 
       - name: Run Multi-Agent Code Review
+        uses: ingallz/code-review-playbook@v1
+        with:
+          model: "gemini-3.5-flash"
+          max_diff_chars: "35000"
+          pr_number: ${{ github.event.inputs.pr_number }}
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          GITHUB_REPOSITORY: ${{ github.repository }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          GEMINI_MODEL: "gemini-3.5-flash"
-          MAX_DIFF_CHARS: "35000"
-        run: python .github/scripts/review.py
 ```
 
-*Note: You can also use this repository as a composite GitHub Action:*
-
-```yaml
-- name: Run Code Review Action
-  uses: ingallz/code-review-playbook@main
-  with:
-    model: "gemini-3.5-flash"
-    max_diff_chars: "35000"
-  env:
-    GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-    GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-```
+*Note: `GITHUB_TOKEN` does not need to be set — the action uses the token GitHub automatically provisions for the workflow run. The `pr_number` input is only needed for manual `workflow_dispatch` runs; it's auto-detected on regular PR events.*
 
 ---
 
 ## ⚙️ Configuration Reference
 
-| Parameter | Default | Description |
+| Input (`with:`) | Default | Description |
 | :--- | :--- | :--- |
-| `GEMINI_API_KEY` | *(Required)* | Google Gemini API key from AI Studio. |
-| `GEMINI_MODEL` | `gemini-3.5-flash` | Gemini model name to use. Supported models: `gemini-3.5-flash`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-2.0-flash`. |
-| `MAX_DIFF_CHARS` | `35000` | Maximum character length for each diff chunk. Diffs larger than this threshold will be automatically split into $N$ parts and reviewed sequentially. |
+| `model` | `gemini-3.5-flash` | Gemini model name to use. Supported models: `gemini-3.5-flash`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-2.0-flash`. |
+| `max_diff_chars` | `35000` | Maximum character length for each diff chunk. Diffs larger than this threshold will be automatically split into $N$ parts and reviewed sequentially. |
+| `pr_number` | *(auto-detected)* | PR number to review. Required only when triggering via `workflow_dispatch`; inferred from the event on regular `pull_request` triggers. |
+
+| Secret (`env:`) | Required | Description |
+| :--- | :--- | :--- |
+| `GEMINI_API_KEY` | Yes | Google Gemini API key from AI Studio. |
 
 ---
 
@@ -117,6 +116,7 @@ jobs:
 │   └── workflows/
 │       └── pr-review.yml       # GitHub Actions workflow definition
 ├── action.yml                  # Composite GitHub Action manifest
+├── requirements.txt             # Pinned Python dependencies installed by the action
 └── README.md
 ```
 

@@ -19,11 +19,16 @@ inputs:
 runs:
   using: "composite"
   steps:
+    - name: Compute requirements hash
+      id: reqs-hash
+      shell: bash
+      run: echo "hash=$(sha256sum "${{ github.action_path }}/requirements.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
+
     - name: Cache pip dependencies
       uses: actions/cache@v4
       with:
         path: ~/.cache/pip
-        key: ${{ runner.os }}-pip-${{ hashFiles(format('{0}/requirements.txt', github.action_path)) }}
+        key: ${{ runner.os }}-pip-${{ steps.reqs-hash.outputs.hash }}
 
     - name: Install dependencies
       shell: bash
