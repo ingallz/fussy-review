@@ -35,13 +35,9 @@ def get_next_deranked_model(current_model: str) -> str | None:
     if current_model in MODEL_HIERARCHY:
         idx = MODEL_HIERARCHY.index(current_model)
         if idx + 1 < len(MODEL_HIERARCHY):
-            next_model = MODEL_HIERARCHY[idx + 1]
-            _log.warning(f"🔻 Deranking model from {current_model} to {next_model} due to rate limits/errors.")
-            return next_model
+            return MODEL_HIERARCHY[idx + 1]
     elif MODEL_HIERARCHY:
-        next_model = MODEL_HIERARCHY[0]
-        _log.warning(f"🔻 Deranking model from {current_model} to {next_model}.")
-        return next_model
+        return MODEL_HIERARCHY[0]
     return None
 
 
@@ -107,8 +103,8 @@ def gemini(
         _log.warning(f"{prefix}Attempt {retry_state.attempt_number} failed with model {current_model}: {str(exc)[:200]}")
         next_model = get_next_deranked_model(current_model)
         if next_model:
+            _log.warning(f"{prefix}🔻 Deranking model from {current_model} to {next_model} due to rate limits/errors.")
             current_model = next_model
-            _log.info(f"{prefix}Retrying immediately with deranked model {current_model}...")
         else:
             _log.warning(f"{prefix}Waiting {retry_state.next_action.sleep:.1f}s before retry...")
 

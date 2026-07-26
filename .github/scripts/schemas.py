@@ -1,4 +1,4 @@
-from typing import List
+from typing import List, Literal
 from pydantic import BaseModel, Field
 
 
@@ -8,7 +8,7 @@ class InlineComment(BaseModel):
 
     line_content: str = Field(alias="lineContent", description="The EXACT line from the diff including the leading '+' character")
     review_comment: str = Field(alias="reviewComment", description="GitHub Markdown review comment explaining the issue")
-    category: str = Field(default="suggestion", description="One of: bug, security, performance, style, suggestion")
+    category: Literal["bug", "security", "performance", "style", "suggestion"] = Field(default="suggestion", description="One of: bug, security, performance, style, suggestion")
 
 
 class AgentReviewResult(BaseModel):

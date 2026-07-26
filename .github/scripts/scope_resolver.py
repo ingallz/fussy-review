@@ -47,6 +47,10 @@ _LANGUAGE_LOADERS = {
 
 def _get_parser_for_file(file_path: str):
     ext = Path(file_path).suffix.lower()
+    loader = _LANGUAGE_LOADERS.get(ext)
+    if not loader:
+        return None
+
     if ext in _PARSERS:
         return _PARSERS[ext]
 
@@ -55,11 +59,9 @@ def _get_parser_for_file(file_path: str):
 
     try:
         from tree_sitter import Language, Parser
-        loader = _LANGUAGE_LOADERS.get(ext)
-        if loader:
-            raw_lang = loader(ext)
-            if raw_lang:
-                lang = Language(raw_lang)
+        raw_lang = loader(ext)
+        if raw_lang:
+            lang = Language(raw_lang)
     except Exception as exc:
         _log.debug(f"Tree-sitter parser not available for {ext}: {exc}")
 
@@ -108,7 +110,8 @@ def resolve_scopes_in_source(file_path: str, code: str, target_lines: list[int])
     extension) and a list of target line numbers (1-indexed), returns a list of
     enclosing scope strings (e.g. ['class UserService -> def login']).
     """
-    if not target_lines:
+    valid_lines = sorted({n for n in target_lines if isinstance(n, int) and not isinstance(n, bool) and n > 0})
+    if not valid_lines:
         return []
 
     parser = _get_parser_for_file(file_path)
@@ -122,7 +125,7 @@ def resolve_scopes_in_source(file_path: str, code: str, target_lines: list[int])
         return []
 
     found_scopes = set()
-    _collect_scopes(tree.root_node, sorted(set(target_lines)), [], found_scopes)
+    _collect_scopes(tree.root_node, valid_lines, [], found_scopes)
     return sorted(found_scopes)
 
 
@@ -135,10 +138,16 @@ def get_enclosing_scopes(file_path: str, target_lines: list[int]) -> list[str]:
         return []
 
     try:
-        with open(file_path, "r", encoding="utf-8", errors="ignore") as f:
-            code = f.read()
-    except Exception as exc:
+        with open(file_path, "rb") as f:
+            raw = f.read()
+    except OSError as exc:
         _log.debug(f"Could not read file {file_path}: {exc}")
         return []
+
+    try:
+        code = raw.decode("utf-8")
+    except UnicodeDecodeError as exc:
+        _log.warning(f"{file_path} is not valid UTF-8, decoding with replacement characters: {exc}")
+        code = raw.decode("utf-8", errors="replace")
 
     return resolve_scopes_in_source(file_path, code, target_lines)
