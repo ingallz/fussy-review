@@ -8,7 +8,7 @@ import google.genai as genai
 import google.genai.types as genai_types
 import tenacity
 from pydantic import BaseModel
-from config import GEMINI_API_KEY, MODEL_HIERARCHY, RPM_LIMITS, TRANSIENT_ERROR_KEYWORDS
+from config import GEMINI_API_KEY, MAX_CONCURRENT_AGENTS, MODEL_HIERARCHY, RPM_LIMITS, TRANSIENT_ERROR_KEYWORDS
 from schemas import AgentReviewResult
 
 T = TypeVar("T", bound=BaseModel)
@@ -18,8 +18,13 @@ _log = logging.getLogger(__name__)
 DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 REQUEST_TIMEOUT_MS = 120_000  # 2 minutes
 OVERALL_TIMEOUT_S = 600  # safety net for the whole retry+derank sequence, in case the SDK-level timeout never fires
+BACKOFF_BASE_SECONDS = 5.0
+BACKOFF_MULTIPLIER = 2
 _last_request_time: dict[str, float] = {}
 _rate_limit_lock = threading.Lock()
+# Shared executor for enforcing OVERALL_TIMEOUT_S on the blocking Gemini call;
+# reused across calls instead of spinning up a new thread per invocation.
+_timeout_executor = concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_AGENTS)
 
 
 def get_rate_limit_delay(model: str) -> float:
@@ -95,7 +100,7 @@ def gemini(
     def wait_strategy(retry_state: tenacity.RetryCallState) -> float:
         if get_next_deranked_model(current_model):
             return 0.0
-        return 5.0 * (2 ** (retry_state.attempt_number - 1))
+        return BACKOFF_BASE_SECONDS * (BACKOFF_MULTIPLIER ** (retry_state.attempt_number - 1))
 
     def before_sleep(retry_state: tenacity.RetryCallState) -> None:
         nonlocal current_model
@@ -132,10 +137,9 @@ def gemini(
         )
         return response_schema.model_validate_json(response.text)
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
-        future = pool.submit(_attempt)
-        try:
-            return future.result(timeout=OVERALL_TIMEOUT_S)
-        except concurrent.futures.TimeoutError:
-            _log.error(f"{prefix}Gemini call exceeded overall timeout of {OVERALL_TIMEOUT_S}s; aborting.")
-            raise
+    future = _timeout_executor.submit(_attempt)
+    try:
+        return future.result(timeout=OVERALL_TIMEOUT_S)
+    except concurrent.futures.TimeoutError:
+        _log.error(f"{prefix}Gemini call exceeded overall timeout of {OVERALL_TIMEOUT_S}s; aborting.")
+        raise

@@ -104,13 +104,17 @@ def _collect_scopes(node, lines, scope_stack, found_scopes):
         found_scopes.add(" -> ".join(scope_stack))
 
 
+def _filter_valid_lines(target_lines: list[int]) -> list[int]:
+    return sorted({n for n in target_lines if isinstance(n, int) and not isinstance(n, bool) and n > 0})
+
+
 def resolve_scopes_in_source(file_path: str, code: str, target_lines: list[int]) -> list[str]:
     """
     Given source code as a string (parsed using the parser selected for file_path's
     extension) and a list of target line numbers (1-indexed), returns a list of
     enclosing scope strings (e.g. ['class UserService -> def login']).
     """
-    valid_lines = sorted({n for n in target_lines if isinstance(n, int) and not isinstance(n, bool) and n > 0})
+    valid_lines = _filter_valid_lines(target_lines)
     if not valid_lines:
         return []
 
@@ -134,7 +138,7 @@ def get_enclosing_scopes(file_path: str, target_lines: list[int]) -> list[str]:
     Given a file path and a list of target line numbers (1-indexed),
     returns a list of enclosing scope strings (e.g. ['class UserService -> def login']).
     """
-    if not target_lines or not os.path.exists(file_path):
+    if not _filter_valid_lines(target_lines) or not os.path.exists(file_path):
         return []
 
     try:

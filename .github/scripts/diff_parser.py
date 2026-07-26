@@ -1,3 +1,4 @@
+import io
 import logging
 import re
 
@@ -15,7 +16,7 @@ def split_diff_into_chunks(diff_text: str, max_chars: int) -> list[str]:
 
     file_diffs = []
     current_file = []
-    for line in diff_text.splitlines(keepends=True):
+    for line in io.StringIO(diff_text):
         if line.startswith("diff --git ") and current_file:
             file_diffs.append("".join(current_file))
             current_file = []
