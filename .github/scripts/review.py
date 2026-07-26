@@ -109,7 +109,10 @@ def process_chunk(chunk, chunk_idx, num_chunks, total_agents):
             for i, (slug, label) in enumerate(AGENTS)
         ]
         for future in futures:
-            future.result()
+            try:
+                future.result()
+            except Exception as exc:
+                print(f"    ⚠️  Agent worker raised an unhandled exception: {exc}", file=sys.stderr)
 
 
 def main():

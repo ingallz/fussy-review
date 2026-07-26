@@ -11,12 +11,12 @@ _PARSERS = {}
 _SCOPE_NODE_TYPES = ("function_definition", "class_definition", "function_declaration", "method_definition", "class_declaration")
 
 
-def _load_python_language(ext):
+def _load_python_language(_ext):
     import tree_sitter_python as tspy
     return tspy.language()
 
 
-def _load_javascript_language(ext):
+def _load_javascript_language(_ext):
     import tree_sitter_javascript as tsjs
     return tsjs.language()
 
@@ -29,7 +29,7 @@ def _load_typescript_language(ext):
     return lang_fn() if lang_fn else None
 
 
-def _load_go_language(ext):
+def _load_go_language(_ext):
     import tree_sitter_go as tsgo
     return tsgo.language()
 

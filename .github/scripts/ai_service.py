@@ -2,6 +2,7 @@ import os
 import time
 import logging
 import threading
+import concurrent.futures
 from typing import TypeVar
 import google.genai as genai
 import google.genai.types as genai_types
@@ -16,7 +17,8 @@ _log = logging.getLogger(__name__)
 
 DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
 REQUEST_TIMEOUT_MS = 120_000  # 2 minutes
-last_request_time = 0.0
+OVERALL_TIMEOUT_S = 600  # safety net for the whole retry+derank sequence, in case the SDK-level timeout never fires
+_last_request_time: dict[str, float] = {}
 _rate_limit_lock = threading.Lock()
 
 
@@ -44,15 +46,15 @@ def get_next_deranked_model(current_model: str) -> str | None:
 
 
 def enforce_rate_limit(model: str):
-    global last_request_time
     delay = get_rate_limit_delay(model)
     with _rate_limit_lock:
-        elapsed = time.time() - last_request_time
-        if elapsed < delay:
-            wait = delay - elapsed
-            _log.info(f"⏳ Rate limiting: waiting {wait:.1f}s before request (model: {model})")
-            time.sleep(wait)
-        last_request_time = time.time()
+        now = time.time()
+        next_allowed = max(now, _last_request_time.get(model, 0.0) + delay)
+        _last_request_time[model] = next_allowed
+        wait = next_allowed - now
+    if wait > 0:
+        _log.info(f"⏳ Rate limiting: waiting {wait:.1f}s before request (model: {model})")
+        time.sleep(wait)
 
 
 _client: genai.Client | None = None
@@ -134,4 +136,10 @@ def gemini(
         )
         return response_schema.model_validate_json(response.text)
 
-    return _attempt()
+    with concurrent.futures.ThreadPoolExecutor(max_workers=1) as pool:
+        future = pool.submit(_attempt)
+        try:
+            return future.result(timeout=OVERALL_TIMEOUT_S)
+        except concurrent.futures.TimeoutError:
+            _log.error(f"{prefix}Gemini call exceeded overall timeout of {OVERALL_TIMEOUT_S}s; aborting.")
+            raise
