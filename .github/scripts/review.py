@@ -29,7 +29,7 @@ def format_comment_body(category: str, review_comment: str, agent_label: str) ->
     return f"{emoji} **[{agent_label}]** {review_comment}"
 
 
-def run_agent(i, slug, label, ctx: ReviewContext):
+def run_agent(i, slug, label, ctx: ReviewContext) -> bool:
     prompt_path = PROMPTS_DIR / f"{slug}.md"
     agent_display = f"{label} (Part {ctx.chunk_idx}/{ctx.num_chunks})" if ctx.num_chunks > 1 else label
 
@@ -40,13 +40,13 @@ def run_agent(i, slug, label, ctx: ReviewContext):
         system_prompt = prompt_path.read_text()
     except OSError as exc:
         print(f"    ⚠️  [Rule {i+1}/{ctx.total_agents}] Failed to read prompt {prompt_path}: {exc}", file=sys.stderr)
-        return
+        return False
     try:
         result = gemini(system_prompt, ctx.user_msg, agent_name=agent_display)
         print(f"    Got {len(result.reviews)} review(s)")
     except Exception as exc:
         print(f"    ⚠️  [Rule {i+1}/{ctx.total_agents}] {agent_display} agent failed: {exc}", file=sys.stderr)
-        return
+        return False
 
     comments = [
         {
@@ -62,8 +62,10 @@ def run_agent(i, slug, label, ctx: ReviewContext):
             gh_post_review(REPO, PR_NUMBER, GITHUB_TOKEN, comments)
         except Exception as exc:
             print(f"    ⚠️  Failed to post review: {exc}", file=sys.stderr)
+            return False
     else:
         print(f"    ✅ No issues found by {agent_display} agent.")
+    return True
 
 
 def validate_required_env():
@@ -90,7 +92,7 @@ def get_scope_context(diff_files):
     return "Enclosing Code Scopes modified:\n" + "\n".join(scope_info) + "\n\n"
 
 
-def process_chunk(chunk, chunk_idx, num_chunks, total_agents):
+def process_chunk(chunk, chunk_idx, num_chunks, total_agents) -> int:
     if num_chunks > 1:
         print(f"\n==================================================")
         print(f"📦 [Chunk {chunk_idx}/{num_chunks}] Size: {len(chunk):,} chars")
@@ -103,6 +105,7 @@ def process_chunk(chunk, chunk_idx, num_chunks, total_agents):
     user_msg = f"{scope_context}Review the following code diff:\n\n```diff\n{chunk}\n```"
     ctx = ReviewContext(chunk_idx, num_chunks, total_agents, diff_files, user_msg)
 
+    failures = 0
     with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_AGENTS) as executor:
         futures = [
             executor.submit(run_agent, i, slug, label, ctx)
@@ -110,9 +113,12 @@ def process_chunk(chunk, chunk_idx, num_chunks, total_agents):
         ]
         for future in futures:
             try:
-                future.result()
+                if not future.result():
+                    failures += 1
             except Exception as exc:
                 print(f"    ⚠️  Agent worker raised an unhandled exception: {exc}", file=sys.stderr)
+                failures += 1
+    return failures
 
 
 def main():
@@ -132,8 +138,13 @@ def main():
 
     total_agents = len(AGENTS)
 
+    total_failures = 0
     for chunk_idx, chunk in enumerate(chunks, 1):
-        process_chunk(chunk, chunk_idx, num_chunks, total_agents)
+        total_failures += process_chunk(chunk, chunk_idx, num_chunks, total_agents)
+
+    if total_failures:
+        print(f"\n❌ {total_failures} agent run(s) failed. See warnings above.", file=sys.stderr)
+        sys.exit(1)
 
     print("\nDone ✅")
 
