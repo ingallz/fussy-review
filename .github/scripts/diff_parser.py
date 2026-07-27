@@ -122,6 +122,29 @@ def parse_diff(diff_text: str) -> list[DiffFile]:
     return files
 
 
+def _normalize_code(text: str) -> str:
+    """Collapse whitespace so a quoted line matches regardless of indentation."""
+    return re.sub(r"\s+", " ", text.strip())
+
+
+def _normalize_reported_line(reported: str) -> str | None:
+    """Normalize a model-reported line for lookup, or None if it is not commentable.
+
+    The contract asks for the diff line verbatim including its leading `+`, but a
+    model that has just read the same code in the reference context often quotes the
+    bare source line instead. Both forms are accepted; a line explicitly marked as
+    removed is not, since deleted code cannot carry a comment.
+    """
+    if not reported:
+        return None
+    stripped = reported.strip()
+    if stripped.startswith("-"):
+        return None
+    if stripped.startswith("+"):
+        stripped = stripped[1:]
+    return _normalize_code(stripped) or None
+
+
 def map_comments_to_lines(
     diff_files: list[DiffFile],
     ai_result: AgentReviewResult,
@@ -137,20 +160,20 @@ def map_comments_to_lines(
     line_map: dict[str, list[tuple[str, int]]] = {}
     for diff_file in diff_files:
         for line_number, raw_line in diff_file.iter_added_lines():
-            normalized = re.sub(r"\s+", " ", raw_line.strip())
-            line_map.setdefault(normalized, []).append((diff_file.path, line_number))
+            normalized = _normalize_code(raw_line[1:])
+            if normalized:
+                line_map.setdefault(normalized, []).append((diff_file.path, line_number))
 
     # ponytail: track used indices per normalized line string to avoid anchor collisions
     used_indices: dict[str, int] = {}
 
     for review in ai_result.reviews:
-        line = review.line_content
-        if not line or not line.strip().startswith("+"):
+        normalized = _normalize_reported_line(review.line_content)
+        if not normalized:
             continue
-        normalized = re.sub(r"\s+", " ", line.strip())
         matches = line_map.get(normalized, [])
         if not matches:
-            _log.debug(f"  Skipping hallucinated line: {line[:60]}")
+            _log.warning(f"  Skipping unmatched line: {review.line_content[:60]}")
             continue
 
         idx = used_indices.get(normalized, 0)

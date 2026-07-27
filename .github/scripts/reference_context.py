@@ -16,6 +16,12 @@ from scope_resolver import ScopeMatch, get_enclosing_scope_snippets
 
 REFERENCE_HEADER = "## REFERENCE CONTEXT (current file state — read-only, NOT part of the diff)"
 
+NO_CONTEXT_NOTE = (
+    "_None available for this chunk — the language has no parser here, or the change sits "
+    "outside any function or class. Review the diff on its own; this changes nothing about "
+    "what you may report._"
+)
+
 _FENCE_LANGUAGE = {
     ".py": "python",
     ".js": "javascript",
@@ -43,6 +49,9 @@ def build_reference_context(diff_files) -> str:
     Blocks are emitted until MAX_CONTEXT_CHARS is exhausted. An oversized block is
     skipped rather than ending the scan, so one large file cannot starve the rest.
     """
+    if MAX_CONTEXT_CHARS <= 0:
+        return ""  # documented kill switch: emit nothing at all, not even the header
+
     blocks: list[str] = []
     remaining = MAX_CONTEXT_CHARS
 
@@ -59,5 +68,8 @@ def build_reference_context(diff_files) -> str:
             remaining -= cost
 
     if not blocks:
-        return ""
+        # Say so explicitly. The shared prompt describes this section, and leaving it
+        # out entirely invites the model to treat a section it cannot find as a reason
+        # to stay silent — which costs every finding in an unsupported language.
+        return REFERENCE_HEADER + _BLOCK_SEPARATOR + NO_CONTEXT_NOTE + _BLOCK_SEPARATOR
     return REFERENCE_HEADER + _BLOCK_SEPARATOR + _BLOCK_SEPARATOR.join(blocks) + _BLOCK_SEPARATOR
