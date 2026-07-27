@@ -18,5 +18,12 @@ jobs:
 
       - name: Run Self PR Review
         uses: ./
+        with:
+          agents: |
+            reliability: true
+            performance: true
+            maintainability: true
+            correctness: true
+            readability: true
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}

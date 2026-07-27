@@ -63,11 +63,18 @@ jobs:
 
       - name: Run Multi-Agent Code Review
         uses: ingallz/fussy-review@v1
+        with:
+          agents: |
+            reliability: false
+            performance: true
+            maintainability: true
+            correctness: true
+            readability: false
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 ```
 
-*Note: `GITHUB_TOKEN` does not need to be set — the action uses the token GitHub automatically provisions for the workflow run.*
+*Note: `GITHUB_TOKEN` does not need to be set — the action uses the token GitHub automatically provisions for the workflow run. The `agents` input is optional — omit it (or the whole `with:` block) to run all 5 agents.*
 
 ---
 
@@ -76,6 +83,10 @@ jobs:
 | Secret (`env:`) | Required | Description |
 | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Yes | Google Gemini API key from AI Studio. |
+
+| Input (`with:`) | Required | Description |
+| :--- | :--- | :--- |
+| `agents` | No | One `slug: true\|false` per line to enable/disable individual agents. Valid slugs: `reliability`, `performance`, `maintainability`, `correctness`, `readability`. Omitted agents default to enabled. |
 
 ---
 
