@@ -1,20 +1,6 @@
 name: "Multi-Agent PR Review"
 description: "5 independent Gemini agents review Readability, Correctness, Maintainability, Performance, and Reliability."
-author: "code-review-playbook"
-
-inputs:
-  model:
-    description: "Gemini model to use"
-    required: false
-    default: "gemini-3.5-flash"
-  max_diff_chars:
-    description: "Max characters per diff chunk (larger diffs are automatically split into chunks and reviewed sequentially)"
-    required: false
-    default: "35000"
-  pr_number:
-    description: "PR number to review (required when triggered via workflow_dispatch; auto-detected on pull_request events)"
-    required: false
-    default: ""
+author: "fussy-review"
 
 runs:
   using: "composite"
@@ -40,7 +26,5 @@ runs:
         GEMINI_API_KEY: ${{ env.GEMINI_API_KEY }}
         GITHUB_TOKEN:   ${{ github.token }}
         GITHUB_REPOSITORY: ${{ github.repository }}
-        PR_NUMBER:      ${{ inputs.pr_number || github.event.pull_request.number }}
-        GEMINI_MODEL:   ${{ inputs.model }}
-        MAX_DIFF_CHARS: ${{ inputs.max_diff_chars }}
+        PR_NUMBER:      ${{ github.event.pull_request.number }}
       run: python ${{ github.action_path }}/.github/scripts/review.py
