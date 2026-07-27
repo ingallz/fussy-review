@@ -15,11 +15,17 @@ T = TypeVar("T", bound=BaseModel)
 
 _log = logging.getLogger(__name__)
 
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "gemini-3.5-flash")
+# Start at the top of the hierarchy: deranking only ever moves down it, so a default
+# taken from the middle permanently forfeits every stronger model above it.
+DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or MODEL_HIERARCHY[0]
 REQUEST_TIMEOUT_MS = 120_000  # 2 minutes
 OVERALL_TIMEOUT_S = 600  # safety net for the whole retry+derank sequence, in case the SDK-level timeout never fires
 BACKOFF_BASE_SECONDS = 5.0
 BACKOFF_MULTIPLIER = 2
+# Transient failures on the primary model are common. Retrying it with backoff before
+# downgrading keeps a passing spike from silently moving the whole review onto a
+# weaker model, which costs far more in review quality than it saves in latency.
+ATTEMPTS_PER_MODEL = 2
 _last_request_time: dict[str, float] = {}
 _rate_limit_lock = threading.Lock()
 # Shared executor for enforcing OVERALL_TIMEOUT_S on the blocking Gemini call;
@@ -96,22 +102,33 @@ def gemini(
     # ponytail: reset to initial default model for each agent/rule run
     current_model = DEFAULT_MODEL
     attempt_count = 0
+    failures_on_current = 0
+
+    def will_derank() -> bool:
+        """Whether the next failure should downgrade rather than retry the same model."""
+        return (failures_on_current + 1 >= ATTEMPTS_PER_MODEL
+                and get_next_deranked_model(current_model) is not None)
 
     def wait_strategy(retry_state: tenacity.RetryCallState) -> float:
-        if get_next_deranked_model(current_model):
+        if will_derank():
             return 0.0
         return BACKOFF_BASE_SECONDS * (BACKOFF_MULTIPLIER ** (retry_state.attempt_number - 1))
 
     def before_sleep(retry_state: tenacity.RetryCallState) -> None:
-        nonlocal current_model
+        nonlocal current_model, failures_on_current
         exc = retry_state.outcome.exception()
         _log.warning(f"{prefix}Attempt {retry_state.attempt_number} failed with model {current_model}: {str(exc)[:200]}")
-        next_model = get_next_deranked_model(current_model)
-        if next_model:
-            _log.warning(f"{prefix}🔻 Deranking model from {current_model} to {next_model} due to rate limits/errors.")
+        if will_derank():
+            next_model = get_next_deranked_model(current_model)
+            _log.warning(
+                f"{prefix}🔻 Deranking model from {current_model} to {next_model}. "
+                f"Findings from here on come from a weaker model."
+            )
             current_model = next_model
+            failures_on_current = 0
         else:
-            _log.warning(f"{prefix}Waiting {retry_state.next_action.sleep:.1f}s before retry...")
+            failures_on_current += 1
+            _log.warning(f"{prefix}Waiting {retry_state.next_action.sleep:.1f}s before retrying {current_model}...")
 
     @tenacity.retry(
         retry=tenacity.retry_if_exception(is_transient_error),

@@ -74,14 +74,15 @@ _agents_config = _parse_agents_config(os.environ.get("AGENTS_CONFIG", ""))
 
 AGENTS = [(slug, label) for slug, label in _ALL_AGENTS if _agents_config.get(slug, True)]
 
+# Ordered strongest first; deranking only ever walks down this list, so the first
+# entry is also the default. Retired models are removed rather than left to 404,
+# since each dead entry burns retry budget before a working model is reached.
 MODEL_HIERARCHY = [
     "gemini-3.6-flash",
     "gemini-3.5-flash",
-    "gemini-3.5-flash-lite",
     "gemini-3-flash-preview",
+    "gemini-3.5-flash-lite",
     "gemini-3.1-flash-lite",
-    "gemini-2.5-flash",
-    "gemini-2.5-flash-lite",
 ]
 
 TRANSIENT_ERROR_KEYWORDS = (
@@ -92,11 +93,9 @@ TRANSIENT_ERROR_KEYWORDS = (
 RPM_LIMITS = {
     "gemini-3.6-flash": 5,
     "gemini-3.5-flash": 5,
-    "gemini-3.5-flash-lite": 15,
     "gemini-3-flash-preview":  5,
+    "gemini-3.5-flash-lite": 15,
     "gemini-3.1-flash-lite": 15,
-    "gemini-2.5-flash": 5,
-    "gemini-2.5-flash-lite": 10,
 }
 
 # Ordered most to least severe; index doubles as the sort/threshold rank.
