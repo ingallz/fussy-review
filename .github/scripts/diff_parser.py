@@ -157,7 +157,8 @@ def map_comments_to_positions(
         comments.append({
             "path": file_path,
             "position": position,
-            "category": review.category,
+            "severity": review.severity,
+            "rule_id": review.rule_id,
             "review_comment": review.review_comment,
         })
 

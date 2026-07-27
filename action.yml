@@ -7,6 +7,14 @@ inputs:
     description: "Per-agent toggle, one `slug: true|false` per line (reliability, performance, maintainability, correctness, readability). Omitted agents default to enabled."
     required: false
     default: ""
+  min_severity:
+    description: "Lowest severity worth posting: blocker, warning, or nit. Defaults to nit (post everything)."
+    required: false
+    default: "nit"
+  max_comments_per_agent:
+    description: "Hard cap on findings kept per agent per diff chunk."
+    required: false
+    default: "10"
 
 runs:
   using: "composite"
@@ -17,7 +25,7 @@ runs:
       run: echo "hash=$(sha256sum "${{ github.action_path }}/requirements.txt" | cut -d' ' -f1)" >> "$GITHUB_OUTPUT"
 
     - name: Cache pip dependencies
-      uses: actions/cache@v4
+      uses: actions/cache@v6
       with:
         path: ~/.cache/pip
         key: ${{ runner.os }}-pip-${{ steps.reqs-hash.outputs.hash }}
@@ -34,4 +42,6 @@ runs:
         GITHUB_REPOSITORY: ${{ github.repository }}
         PR_NUMBER:      ${{ github.event.pull_request.number }}
         AGENTS_CONFIG:  ${{ inputs.agents }}
+        MIN_SEVERITY:   ${{ inputs.min_severity }}
+        MAX_COMMENTS_PER_AGENT: ${{ inputs.max_comments_per_agent }}
       run: python ${{ github.action_path }}/.github/scripts/review.py

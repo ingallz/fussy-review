@@ -4,13 +4,30 @@ from pathlib import Path
 
 _log = logging.getLogger(__name__)
 
+def _int_env(name: str, default: int) -> int:
+    """Read an int env var, falling back to the default when unset or malformed."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return int(raw)
+    except ValueError:
+        _log.warning(f"Invalid integer value for {name}: {raw!r}; using default {default}.")
+        return default
+
+
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")
 REPO           = os.environ.get("GITHUB_REPOSITORY", "")
 PR_NUMBER      = os.environ.get("PR_NUMBER", "")
-MAX_DIFF_CHARS = int(os.environ.get("MAX_DIFF_CHARS", "35000"))
-MAX_CONCURRENT_AGENTS = int(os.environ.get("MAX_CONCURRENT_AGENTS", "3"))
+MAX_DIFF_CHARS = _int_env("MAX_DIFF_CHARS", 35000)
+MAX_CONCURRENT_AGENTS = _int_env("MAX_CONCURRENT_AGENTS", 3)
+# Noise budget: hard cap on findings kept per agent per chunk, mirroring the cap
+# the prompts ask for so a verbose model cannot flood the pull request anyway.
+MAX_COMMENTS_PER_AGENT = _int_env("MAX_COMMENTS_PER_AGENT", 10)
 PROMPTS_DIR    = Path(__file__).parent.parent / "prompts"
+# Appended to every agent prompt: shared context limits, evidence bar, output contract.
+COMMON_PROMPT_FILE = "_common.md"
 
 _ALL_AGENTS = [
     ("reliability",    "Reliability & Security"),
@@ -77,7 +94,21 @@ RPM_LIMITS = {
     "gemini-2.5-flash-lite": 10,
 }
 
-CATEGORY_EMOJI = {
-    "bug": "🐛", "security": "🔒", "performance": "⚡",
-    "style": "🎨", "suggestion": "💡",
-}
+# Ordered most to least severe; index doubles as the sort/threshold rank.
+SEVERITY_ORDER = ("blocker", "warning", "nit")
+
+SEVERITY_EMOJI = {"blocker": "⛔", "warning": "⚠️", "nit": "💡"}
+
+
+def _resolve_min_severity(raw: str) -> str:
+    """Lowest severity still worth posting. Defaults to `nit` (post everything)."""
+    value = raw.strip().lower()
+    if not value:
+        return "nit"
+    if value not in SEVERITY_ORDER:
+        _log.warning(f"Invalid MIN_SEVERITY {raw!r}; expected one of {', '.join(SEVERITY_ORDER)}. Falling back to 'nit'.")
+        return "nit"
+    return value
+
+
+MIN_SEVERITY = _resolve_min_severity(os.environ.get("MIN_SEVERITY", ""))
