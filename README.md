@@ -1,6 +1,22 @@
 # 🤖 Multi-Agent PR Review with Gemini AI
 
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#-license)
+[![Powered by Gemini](https://img.shields.io/badge/Powered%20by-Gemini%20AI-4285F4)](https://aistudio.google.com/)
+
 An automated GitHub Action for Pull Request code reviews powered by **Google Gemini AI** using a **Multi-Agent Architecture (5 Independent AI Reviewers)**.
+
+Drop it into any repository's workflow and every PR gets an instant, structured review — inline comments, no manual setup beyond an API key.
+
+---
+
+## 📚 Table of Contents
+
+- [Key Features](#-key-features)
+- [Live Examples](#-live-examples)
+- [Setup & Usage Guide](#-setup--usage-guide)
+- [Configuration Reference](#️-configuration-reference)
+- [Repository Structure](#-repository-structure)
+- [License](#-license)
 
 ---
 
@@ -23,6 +39,16 @@ An automated GitHub Action for Pull Request code reviews powered by **Google Gem
 
 - 💬 **Direct Line-by-Line Inline Comments**:
   - Posts inline review comments directly onto specific code lines in the GitHub PR **Files changed** tab.
+
+---
+
+## 👀 Live Examples
+
+Want to see the action in action before wiring it into your own repo? Browse real, closed pull requests reviewed end-to-end by all 5 agents:
+
+**➡️ [View example reviews on closed PRs](https://github.com/ingallz/fussy-review/pulls?q=is%3Apr+is%3Aclosed)**
+
+Each linked PR shows the actual inline comments, chunking behavior on larger diffs, and the review summary posted by the action — a good reference for what to expect on your own pull requests.
 
 ---
 
