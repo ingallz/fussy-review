@@ -5,6 +5,7 @@ Reviews Readability, Correctness, Maintainability, Performance, and Reliability,
 and posts inline comments on specific code lines.
 """
 
+import logging
 import sys
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -65,6 +66,9 @@ def run_agent(i, slug, label, ctx: ReviewContext) -> list[dict] | None:
         return None
 
     anchored = map_comments_to_lines(ctx.diff_files, result)
+    unmatched = len(result.reviews) - len(anchored)
+    if unmatched:
+        print(f"    ⚠️  Discarded {unmatched} finding(s): lineContent matched no added line in the diff.")
     kept = apply_noise_budget(filter_by_min_severity(anchored, MIN_SEVERITY), MAX_COMMENTS_PER_AGENT)
     dropped = len(anchored) - len(kept)
     if dropped:
@@ -145,6 +149,9 @@ def post_findings(findings: list[dict]) -> int:
 
 
 def main():
+    # Without this the modules' warnings — unmatched findings, model deranking,
+    # blocked file reads — are discarded and the CI log shows no reason for silence.
+    logging.basicConfig(level=logging.INFO, format="    %(levelname)s %(message)s", stream=sys.stderr)
     validate_required_env()
 
     print(f"Fetching diff for PR #{PR_NUMBER} in {REPO}…")
