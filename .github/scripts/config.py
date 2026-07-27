@@ -9,13 +9,29 @@ MAX_DIFF_CHARS = int(os.environ.get("MAX_DIFF_CHARS", "35000"))
 MAX_CONCURRENT_AGENTS = int(os.environ.get("MAX_CONCURRENT_AGENTS", "3"))
 PROMPTS_DIR    = Path(__file__).parent.parent / "prompts"
 
-AGENTS = [
+_ALL_AGENTS = [
     ("reliability",    "Reliability & Security"),
     ("performance",    "Performance & Scalability"),
     ("maintainability","Maintainability"),
     ("correctness",    "Correctness"),
     ("readability",    "Readability"),
 ]
+
+
+def _parse_agents_config(raw: str) -> dict:
+    config = {}
+    for line in raw.splitlines():
+        line = line.split("#", 1)[0].strip()
+        if not line or ":" not in line:
+            continue
+        slug, _, value = line.partition(":")
+        config[slug.strip()] = value.strip().lower() not in ("false", "no", "0", "off")
+    return config
+
+
+_agents_config = _parse_agents_config(os.environ.get("AGENTS_CONFIG", ""))
+
+AGENTS = [(slug, label) for slug, label in _ALL_AGENTS if _agents_config.get(slug, True)]
 
 MODEL_HIERARCHY = [
     "gemini-3.6-flash",

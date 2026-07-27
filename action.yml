@@ -2,6 +2,12 @@ name: "Multi-Agent PR Review"
 description: "5 independent Gemini agents review Readability, Correctness, Maintainability, Performance, and Reliability."
 author: "fussy-review"
 
+inputs:
+  agents:
+    description: "Per-agent toggle, one `slug: true|false` per line (reliability, performance, maintainability, correctness, readability). Omitted agents default to enabled."
+    required: false
+    default: ""
+
 runs:
   using: "composite"
   steps:
@@ -27,4 +33,5 @@ runs:
         GITHUB_TOKEN:   ${{ github.token }}
         GITHUB_REPOSITORY: ${{ github.repository }}
         PR_NUMBER:      ${{ github.event.pull_request.number }}
+        AGENTS_CONFIG:  ${{ inputs.agents }}
       run: python ${{ github.action_path }}/.github/scripts/review.py
