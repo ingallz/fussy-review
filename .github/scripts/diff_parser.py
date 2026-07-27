@@ -137,12 +137,11 @@ def _normalize_reported_line(reported: str) -> str | None:
     """
     if not reported:
         return None
-    stripped = reported.strip()
-    if stripped.startswith("-"):
+    if reported.startswith("-"):
         return None
-    if stripped.startswith("+"):
-        stripped = stripped[1:]
-    return _normalize_code(stripped) or None
+    if reported.startswith("+"):
+        reported = reported[1:]
+    return _normalize_code(reported) or None
 
 
 def map_comments_to_lines(

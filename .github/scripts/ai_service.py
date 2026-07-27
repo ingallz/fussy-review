@@ -112,7 +112,7 @@ def gemini(
     def wait_strategy(retry_state: tenacity.RetryCallState) -> float:
         if will_derank():
             return 0.0
-        return BACKOFF_BASE_SECONDS * (BACKOFF_MULTIPLIER ** (retry_state.attempt_number - 1))
+        return BACKOFF_BASE_SECONDS * (BACKOFF_MULTIPLIER ** failures_on_current)
 
     def before_sleep(retry_state: tenacity.RetryCallState) -> None:
         nonlocal current_model, failures_on_current
