@@ -141,6 +141,15 @@ def _normalize_reported_line(reported: str) -> str | None:
         return None
     if reported.startswith("+"):
         reported = reported[1:]
+    else:
+        # A model occasionally prepends stray whitespace before the `+` marker.
+        # Only `+` gets this leniency: bare source lines legitimately start with
+        # `-` after their own indentation (YAML list items, `--flag`, negative
+        # numbers), so stripping before checking for `-` would misclassify them
+        # as removed, as it did before this fix.
+        stripped = reported.strip()
+        if stripped.startswith("+"):
+            reported = stripped[1:]
     return _normalize_code(reported) or None
 
 
