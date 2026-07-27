@@ -29,9 +29,17 @@ Drop it into any repository's workflow and every PR gets an instant, structured 
   4. **Performance & Scalability**: Performance bottlenecks, resource leaks, and query optimization.
   5. **Reliability & Security**: Security vulnerabilities, data leakage, and exception handling.
 
+- 🎚️ **Severity-Aware Findings**:
+  - Every finding carries a machine-readable `severity` (`blocker` / `warning` / `nit`) and the ID of the rule it violates, rendered as `⛔ **[Correctness · C3 · blocker]** …`.
+  - Set `min_severity` to suppress everything below a threshold — e.g. `blocker` for a quiet, high-signal review on busy repositories.
+
+- 🔇 **Noise Control**:
+  - Each agent is capped at `max_comments_per_agent` findings per chunk, most severe kept first.
+  - Findings from different agents that land on the **same line are merged into one comment** instead of stacking up, and all agents post through a **single review** per chunk.
+  - Shared prompt contract holds the agents to an evidence bar: they only report what is visible in the diff, instead of guessing about code they cannot see.
+
 - 📦 **Smart Auto-Chunking for Large PRs**:
   - Automatically splits large PR diffs into manageable chunks ($\le 35,000$ characters / ~350–400 lines of code) to review 100% of the diff sequentially without losing context or hitting API rate limits.
-  - Posts a helpful PR notification comment when a large diff is detected.
 
 - 🛡️ **Auto Model Fallback & Reset (Deranking)**:
   - Automatically deranks to fallback models (`gemini-3.5-flash` → `gemini-2.5-flash` → `gemini-2.5-flash-lite`...) upon encountering API errors or rate limits (`429`).
@@ -48,7 +56,7 @@ Want to see the action in action before wiring it into your own repo? Browse rea
 
 **➡️ [View example reviews on closed PRs](https://github.com/ingallz/fussy-review/pulls?q=is%3Apr+is%3Aclosed)**
 
-Each linked PR shows the actual inline comments, chunking behavior on larger diffs, and the review summary posted by the action — a good reference for what to expect on your own pull requests.
+Each linked PR shows the actual inline comments the agents posted and the chunking behavior on larger diffs — a good reference for what to expect on your own pull requests.
 
 ---
 
@@ -78,7 +86,6 @@ on:
 permissions:
   contents: read
   pull-requests: write
-  issues: write
 
 jobs:
   review:
@@ -96,11 +103,12 @@ jobs:
             maintainability: true
             correctness: true
             readability: false
+          min_severity: warning
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 ```
 
-*Note: `GITHUB_TOKEN` does not need to be set — the action uses the token GitHub automatically provisions for the workflow run. The `agents` input is optional — omit it (or the whole `with:` block) to run all 5 agents.*
+*Note: `GITHUB_TOKEN` does not need to be set — the action uses the token GitHub automatically provisions for the workflow run. Every input is optional — omit the whole `with:` block to run all 5 agents and post findings of every severity.*
 
 ---
 
@@ -110,9 +118,11 @@ jobs:
 | :--- | :--- | :--- |
 | `GEMINI_API_KEY` | Yes | Google Gemini API key from AI Studio. |
 
-| Input (`with:`) | Required | Description |
-| :--- | :--- | :--- |
-| `agents` | No | One `slug: true\|false` per line to enable/disable individual agents. Valid slugs: `reliability`, `performance`, `maintainability`, `correctness`, `readability`. Omitted agents default to enabled. |
+| Input (`with:`) | Required | Default | Description |
+| :--- | :--- | :--- | :--- |
+| `agents` | No | all enabled | One `slug: true\|false` per line to enable/disable individual agents. Valid slugs: `reliability`, `performance`, `maintainability`, `correctness`, `readability`. Omitted agents default to enabled. |
+| `min_severity` | No | `nit` | Lowest severity worth posting: `blocker`, `warning`, or `nit`. Findings below the threshold are discarded before anything is posted. |
+| `max_comments_per_agent` | No | `10` | Hard cap on findings kept per agent per diff chunk, most severe first. |
 
 ---
 
@@ -123,12 +133,14 @@ jobs:
 ├── .github/
 │   ├── scripts/
 │   │   ├── ai_service.py       # Gemini API client, retries & model deranking
-│   │   ├── config.py           # Environment variables & model hierarchy
+│   │   ├── comment_filters.py  # Severity threshold, noise budget & position merging
+│   │   ├── config.py           # Environment variables, model hierarchy & severity settings
 │   │   ├── diff_parser.py      # Diff parsing, chunking & line mapping
-│   │   ├── github_service.py   # GitHub REST API service (Diff & Comments)
+│   │   ├── github_service.py   # GitHub REST API service (Diff & Review comments)
 │   │   ├── review.py           # Main entrypoint orchestrating the 5 review agents
 │   │   └── schemas.py          # Definitive Pydantic schemas for AI outputs
 │   ├── prompts/                # System prompts for the 5 specialized agents
+│   │   ├── _common.md          # Shared context limits, evidence bar & output contract
 │   │   ├── correctness.md
 │   │   ├── maintainability.md
 │   │   ├── performance.md

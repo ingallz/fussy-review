@@ -81,14 +81,3 @@ def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[
     })
     print(f"  Posted review with {len(comments)} inline comment(s).")
 
-
-def gh_post_issue_comment(repo: str, pr_number: str, github_token: str, body: str) -> None:
-    """Post a regular issue comment."""
-    url = f"https://api.github.com/repos/{repo}/issues/{pr_number}/comments"
-    _gh_request(url, data=json.dumps({"body": body}).encode(), method="POST", headers={
-        "Authorization": f"Bearer {github_token}",
-        "Accept": "application/vnd.github+json",
-        "Content-Type": "application/json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    })
-
