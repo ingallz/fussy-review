@@ -12,7 +12,7 @@ The diff is left untouched, so comment anchoring is unaffected by this context.
 from pathlib import Path
 
 from config import MAX_CONTEXT_CHARS, MAX_SCOPE_LINES
-from scope_resolver import ScopeMatch, get_enclosing_scope_snippets
+from code_context.scope_resolver import ScopeMatch, get_enclosing_scope_snippets
 
 REFERENCE_HEADER = "## REFERENCE CONTEXT (current file state — read-only, NOT part of the diff)"
 

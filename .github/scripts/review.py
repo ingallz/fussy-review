@@ -15,11 +15,11 @@ from config import (
     MAX_CONCURRENT_AGENTS, MAX_COMMENTS_PER_AGENT, MIN_SEVERITY,
     COMMON_PROMPT_FILE, SEVERITY_EMOJI,
 )
-from github_service import gh_get_diff, gh_post_review
-from diff_parser import parse_diff, map_comments_to_lines, split_diff_into_chunks
-from comment_filters import filter_by_min_severity, apply_noise_budget, merge_duplicate_lines
-from ai_service import gemini
-from reference_context import build_reference_context
+from services.github_service import gh_get_diff, gh_post_review
+from diff_processing.diff_parser import parse_diff, map_comments_to_lines, split_diff_into_chunks
+from diff_processing.comment_filters import filter_by_min_severity, apply_noise_budget, merge_duplicate_lines
+from services.ai_service import gemini
+from code_context.reference_context import build_reference_context
 
 
 @dataclass

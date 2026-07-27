@@ -5,7 +5,7 @@ import bisect
 import logging
 from typing import NamedTuple
 
-from tree_sitter_parsers import get_parser_for_file
+from code_context.tree_sitter_parsers import get_parser_for_file
 
 _log = logging.getLogger(__name__)
 

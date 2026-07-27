@@ -9,7 +9,7 @@ receives one comment per agent.
 
 import logging
 from config import SEVERITY_ORDER
-from diff_parser import COMMENT_SIDE
+from diff_processing.diff_parser import COMMENT_SIDE
 
 _log = logging.getLogger(__name__)
 
