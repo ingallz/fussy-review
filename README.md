@@ -48,12 +48,6 @@ name: Multi-Agent PR Review
 on:
   pull_request:
     types: [opened, synchronize, reopened]
-  workflow_dispatch:
-    inputs:
-      pr_number:
-        description: "PR number to review"
-        required: true
-        type: number
 
 permissions:
   contents: read
@@ -68,26 +62,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Run Multi-Agent Code Review
-        uses: ingallz/code-review-playbook@v1
-        with:
-          model: "gemini-3.5-flash"
-          max_diff_chars: "35000"
-          pr_number: ${{ github.event.inputs.pr_number }}
+        uses: ingallz/fussy-review@v1
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 ```
 
-*Note: `GITHUB_TOKEN` does not need to be set — the action uses the token GitHub automatically provisions for the workflow run. The `pr_number` input is only needed for manual `workflow_dispatch` runs; it's auto-detected on regular PR events.*
+*Note: `GITHUB_TOKEN` does not need to be set — the action uses the token GitHub automatically provisions for the workflow run.*
 
 ---
 
 ## ⚙️ Configuration Reference
-
-| Input (`with:`) | Default | Description |
-| :--- | :--- | :--- |
-| `model` | `gemini-3.5-flash` | Gemini model name to use. Supported models: `gemini-3.5-flash`, `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-2.0-flash`. |
-| `max_diff_chars` | `35000` | Maximum character length for each diff chunk. Diffs larger than this threshold will be automatically split into $N$ parts and reviewed sequentially. |
-| `pr_number` | *(auto-detected)* | PR number to review. Required only when triggering via `workflow_dispatch`; inferred from the event on regular `pull_request` triggers. |
 
 | Secret (`env:`) | Required | Description |
 | :--- | :--- | :--- |
