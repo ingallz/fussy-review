@@ -15,6 +15,14 @@ inputs:
     description: "Hard cap on findings kept per agent per diff chunk."
     required: false
     default: "10"
+  max_context_chars:
+    description: "Budget for the read-only reference context (full source of every scope the diff touches). Set to 0 to disable it."
+    required: false
+    default: "60000"
+  max_scope_lines:
+    description: "A function or class longer than this contributes its name to the reference context but not its body."
+    required: false
+    default: "150"
 
 runs:
   using: "composite"
@@ -44,4 +52,6 @@ runs:
         AGENTS_CONFIG:  ${{ inputs.agents }}
         MIN_SEVERITY:   ${{ inputs.min_severity }}
         MAX_COMMENTS_PER_AGENT: ${{ inputs.max_comments_per_agent }}
+        MAX_CONTEXT_CHARS: ${{ inputs.max_context_chars }}
+        MAX_SCOPE_LINES: ${{ inputs.max_scope_lines }}
       run: python ${{ github.action_path }}/.github/scripts/review.py
