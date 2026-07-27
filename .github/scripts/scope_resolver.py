@@ -93,11 +93,20 @@ def resolve_scope_matches_in_source(file_path: str, code: str, target_lines: lis
 
 
 def _read_source(file_path: str) -> str | None:
-    if not os.path.exists(file_path):
+    # file_path comes from the PR diff's "+++ b/" header, which is untrusted:
+    # a crafted commit tree can embed ".." path segments, so reject anything
+    # that would resolve outside the checked-out repository root.
+    safe_dir = os.path.abspath(os.getcwd())
+    target_path = os.path.abspath(file_path)
+    if target_path != safe_dir and not target_path.startswith(safe_dir + os.sep):
+        _log.warning(f"Blocked out-of-bounds file access: {file_path}")
+        return None
+
+    if not os.path.exists(target_path):
         return None
 
     try:
-        with open(file_path, "rb") as f:
+        with open(target_path, "rb") as f:
             raw = f.read()
     except OSError as exc:
         _log.debug(f"Could not read file {file_path}: {exc}")
