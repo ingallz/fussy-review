@@ -1,87 +1,44 @@
+"""Maps modified line numbers back to the functions and classes that contain them."""
+
 import os
 import bisect
 import logging
-from pathlib import Path
+from typing import NamedTuple
+
+from tree_sitter_parsers import get_parser_for_file
 
 _log = logging.getLogger(__name__)
 
-# ponytail: lazy-loaded tree-sitter parsers per extension with safe fallback if dependencies missing
-_PARSERS = {}
-
 _SCOPE_NODE_TYPES = ("function_definition", "class_definition", "function_declaration", "method_definition", "class_declaration")
 
-
-def _load_python_language(_ext):
-    import tree_sitter_python as tspy
-    return tspy.language()
-
-
-def _load_javascript_language(_ext):
-    import tree_sitter_javascript as tsjs
-    return tsjs.language()
+# Python hangs decorators off a wrapping node rather than the definition itself;
+# without widening to it, `@router.post(...)` would be cut from the snippet.
+_DECORATOR_WRAPPER_TYPES = ("decorated_definition",)
 
 
-def _load_typescript_language(ext):
-    import tree_sitter_typescript as tsts
-    lang_fn = getattr(tsts, "language_tsx", None) if ext == ".tsx" else getattr(tsts, "language_typescript", None)
-    if not lang_fn:
-        lang_fn = getattr(tsts, "language", None)
-    return lang_fn() if lang_fn else None
+class ScopeMatch(NamedTuple):
+    """A function or class enclosing at least one modified line."""
+    label: str        # e.g. "class UserService -> def login"
+    start_line: int   # 1-indexed, inclusive
+    end_line: int     # 1-indexed, inclusive
 
 
-def _load_go_language(_ext):
-    import tree_sitter_go as tsgo
-    return tsgo.language()
+def _scope_span(node) -> tuple[int, int]:
+    """1-indexed inclusive line span of a scope node, widened over any decorators."""
+    start_node = node
+    if node.parent is not None and node.parent.type in _DECORATOR_WRAPPER_TYPES:
+        start_node = node.parent
+    return start_node.start_point[0] + 1, node.end_point[0] + 1
 
 
-_LANGUAGE_LOADERS = {
-    ".py": _load_python_language,
-    ".js": _load_javascript_language,
-    ".jsx": _load_javascript_language,
-    ".mjs": _load_javascript_language,
-    ".ts": _load_typescript_language,
-    ".tsx": _load_typescript_language,
-    ".go": _load_go_language,
-}
-
-
-def _get_parser_for_file(file_path: str):
-    ext = Path(file_path).suffix.lower()
-    loader = _LANGUAGE_LOADERS.get(ext)
-    if not loader:
-        return None
-
-    if ext in _PARSERS:
-        return _PARSERS[ext]
-
-    parser = None
-    lang = None
-
-    try:
-        from tree_sitter import Language, Parser
-        raw_lang = loader(ext)
-        if raw_lang:
-            lang = Language(raw_lang)
-    except Exception as exc:
-        _log.debug(f"Tree-sitter parser not available for {ext}: {exc}")
-
-    if lang:
-        try:
-            parser = Parser(lang)
-        except Exception as exc:
-            _log.debug(f"Failed to create parser for {ext}: {exc}")
-
-    _PARSERS[ext] = parser
-    return parser
-
-
-def _collect_scopes(node, lines, scope_stack, found_scopes):
+def _collect_scopes(node, lines, scope_stack, scope_node, found_scopes):
     """
     Descend once, partitioning `lines` (sorted) among children as we go, so every
     node in the tree is visited at most once regardless of how many target lines
     there are. `scope_stack` accumulates enclosing function/class labels on the
-    way down; a line "settles" at the deepest node still containing it, at which
-    point its full scope chain is recorded.
+    way down and `scope_node` tracks the innermost of them; a line "settles" at the
+    deepest node still containing it, at which point its full scope chain and the
+    span of its innermost scope are recorded.
     """
     if node.type in _SCOPE_NODE_TYPES:
         name_node = node.child_by_field_name("name")
@@ -89,6 +46,7 @@ def _collect_scopes(node, lines, scope_stack, found_scopes):
             name_str = name_node.text.decode("utf-8", errors="ignore")
             kind = "class" if "class" in node.type else "def"
             scope_stack = scope_stack + [f"{kind} {name_str}"]
+            scope_node = node
 
     claimed = 0
     for child in node.children:
@@ -97,28 +55,29 @@ def _collect_scopes(node, lines, scope_stack, found_scopes):
         lo = bisect.bisect_left(lines, child_start)
         hi = bisect.bisect_right(lines, child_end)
         if hi > lo:
-            _collect_scopes(child, lines[lo:hi], scope_stack, found_scopes)
+            _collect_scopes(child, lines[lo:hi], scope_stack, scope_node, found_scopes)
             claimed += hi - lo
 
     if claimed < len(lines) and scope_stack:
-        found_scopes.add(" -> ".join(scope_stack))
+        start_line, end_line = _scope_span(scope_node)
+        found_scopes.add(ScopeMatch(" -> ".join(scope_stack), start_line, end_line))
 
 
 def _filter_valid_lines(target_lines: list[int]) -> list[int]:
     return sorted({n for n in target_lines if isinstance(n, int) and not isinstance(n, bool) and n > 0})
 
 
-def resolve_scopes_in_source(file_path: str, code: str, target_lines: list[int]) -> list[str]:
+def resolve_scope_matches_in_source(file_path: str, code: str, target_lines: list[int]) -> list[ScopeMatch]:
     """
     Given source code as a string (parsed using the parser selected for file_path's
-    extension) and a list of target line numbers (1-indexed), returns a list of
-    enclosing scope strings (e.g. ['class UserService -> def login']).
+    extension) and a list of target line numbers (1-indexed), returns the enclosing
+    scopes, ordered outermost-first so nested matches can be collapsed by the caller.
     """
     valid_lines = _filter_valid_lines(target_lines)
     if not valid_lines:
         return []
 
-    parser = _get_parser_for_file(file_path)
+    parser = get_parser_for_file(file_path)
     if not parser:
         return []
 
@@ -129,29 +88,70 @@ def resolve_scopes_in_source(file_path: str, code: str, target_lines: list[int])
         return []
 
     found_scopes = set()
-    _collect_scopes(tree.root_node, valid_lines, [], found_scopes)
-    return sorted(found_scopes)
+    _collect_scopes(tree.root_node, valid_lines, [], None, found_scopes)
+    return sorted(found_scopes, key=lambda m: (m.start_line, -m.end_line))
 
 
-def get_enclosing_scopes(file_path: str, target_lines: list[int]) -> list[str]:
-    """
-    Given a file path and a list of target line numbers (1-indexed),
-    returns a list of enclosing scope strings (e.g. ['class UserService -> def login']).
-    """
-    if not _filter_valid_lines(target_lines) or not os.path.exists(file_path):
-        return []
+def _read_source(file_path: str) -> str | None:
+    # file_path comes from the PR diff's "+++ b/" header, which is untrusted:
+    # a crafted commit tree can embed ".." path segments, so reject anything
+    # that would resolve outside the checked-out repository root.
+    safe_dir = os.path.abspath(os.getcwd())
+    target_path = os.path.abspath(file_path)
+    if target_path != safe_dir and not target_path.startswith(safe_dir + os.sep):
+        _log.warning(f"Blocked out-of-bounds file access: {file_path}")
+        return None
+
+    if not os.path.exists(target_path):
+        return None
 
     try:
-        with open(file_path, "rb") as f:
+        with open(target_path, "rb") as f:
             raw = f.read()
     except OSError as exc:
         _log.debug(f"Could not read file {file_path}: {exc}")
-        return []
+        return None
 
     try:
-        code = raw.decode("utf-8")
+        return raw.decode("utf-8")
     except UnicodeDecodeError as exc:
         _log.warning(f"{file_path} is not valid UTF-8, decoding with replacement characters: {exc}")
-        code = raw.decode("utf-8", errors="replace")
+        return raw.decode("utf-8", errors="replace")
 
-    return resolve_scopes_in_source(file_path, code, target_lines)
+
+def get_enclosing_scope_snippets(
+    file_path: str,
+    target_lines: list[int],
+    max_lines: int,
+) -> list[tuple[ScopeMatch, str | None]]:
+    """
+    For each function/class in `file_path` containing one of `target_lines` (1-indexed),
+    return the scope together with its full source text as it currently stands on disk.
+
+    The source is `None` when the scope spans more than `max_lines`; the caller keeps
+    the label as a locator rather than spending the whole prompt budget on one function.
+    A scope entirely contained in one whose source was already returned is skipped,
+    since that source already shows it.
+    """
+    if not _filter_valid_lines(target_lines):
+        return []
+
+    code = _read_source(file_path)
+    if code is None:
+        return []
+
+    source_lines = code.splitlines()
+    snippets: list[tuple[ScopeMatch, str | None]] = []
+
+    for match in resolve_scope_matches_in_source(file_path, code, target_lines):
+        already_shown = any(
+            source is not None and kept.start_line <= match.start_line and match.end_line <= kept.end_line
+            for kept, source in snippets
+        )
+        if already_shown:
+            continue
+        span = match.end_line - match.start_line + 1
+        body = None if span > max_lines else "\n".join(source_lines[match.start_line - 1:match.end_line])
+        snippets.append((match, body))
+
+    return snippets

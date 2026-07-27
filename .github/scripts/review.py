@@ -15,10 +15,10 @@ from config import (
     COMMON_PROMPT_FILE, SEVERITY_EMOJI,
 )
 from github_service import gh_get_diff, gh_post_review
-from diff_parser import parse_diff, map_comments_to_positions, split_diff_into_chunks
-from comment_filters import filter_by_min_severity, apply_noise_budget, merge_duplicate_positions
+from diff_parser import parse_diff, map_comments_to_lines, split_diff_into_chunks
+from comment_filters import filter_by_min_severity, apply_noise_budget, merge_duplicate_lines
 from ai_service import gemini
-from scope_resolver import get_enclosing_scopes
+from reference_context import build_reference_context
 
 
 @dataclass
@@ -64,7 +64,7 @@ def run_agent(i, slug, label, ctx: ReviewContext) -> list[dict] | None:
         print(f"    ⚠️  [Rule {i+1}/{ctx.total_agents}] {agent_display} agent failed: {exc}", file=sys.stderr)
         return None
 
-    anchored = map_comments_to_positions(ctx.diff_files, result)
+    anchored = map_comments_to_lines(ctx.diff_files, result)
     kept = apply_noise_budget(filter_by_min_severity(anchored, MIN_SEVERITY), MAX_COMMENTS_PER_AGENT)
     dropped = len(anchored) - len(kept)
     if dropped:
@@ -88,21 +88,6 @@ def validate_required_env():
         sys.exit(1)
 
 
-def get_scope_context(diff_files):
-    scope_info = []
-    for diff_file in diff_files:
-        lines = diff_file.get_modified_line_numbers()
-        if lines:
-            scopes = get_enclosing_scopes(diff_file.path, lines)
-            if scopes:
-                scope_info.append(f"- `{diff_file.path}`: {', '.join(scopes)}")
-
-    if not scope_info:
-        return ""
-    print(f"  Extracted AST scope context for {len(scope_info)} file(s).")
-    return "Enclosing Code Scopes modified:\n" + "\n".join(scope_info) + "\n\n"
-
-
 def process_chunk(chunk, chunk_idx, num_chunks, total_agents) -> int:
     if num_chunks > 1:
         print(f"\n==================================================")
@@ -112,8 +97,10 @@ def process_chunk(chunk, chunk_idx, num_chunks, total_agents) -> int:
     diff_files = parse_diff(chunk)
     print(f"Parsed {len(diff_files)} file(s) in chunk {chunk_idx}")
 
-    scope_context = get_scope_context(diff_files)
-    user_msg = f"{scope_context}Review the following code diff:\n\n```diff\n{chunk}\n```"
+    reference = build_reference_context(diff_files)
+    if reference:
+        print(f"  Added {len(reference):,} chars of enclosing-scope reference context.")
+    user_msg = f"{reference}## DIFF TO REVIEW\n\n```diff\n{chunk}\n```"
     ctx = ReviewContext(chunk_idx, num_chunks, total_agents, diff_files, user_msg)
 
     failures = 0
@@ -145,7 +132,7 @@ def post_findings(findings: list[dict]) -> int:
         print("\n  ✅ No issues found in this chunk.")
         return 0
 
-    comments = merge_duplicate_positions(findings)
+    comments = merge_duplicate_lines(findings)
     merged_away = len(findings) - len(comments)
     suffix = f" ({merged_away} merged onto shared lines)" if merged_away else ""
     print(f"\n  Posting {len(comments)} inline comment(s) from {len(findings)} finding(s){suffix}…")

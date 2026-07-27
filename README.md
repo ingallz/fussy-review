@@ -38,6 +38,11 @@ Drop it into any repository's workflow and every PR gets an instant, structured 
   - Findings from different agents that land on the **same line are merged into one comment** instead of stacking up, and all agents post through a **single review** per chunk.
   - Shared prompt contract holds the agents to an evidence bar: they only report what is visible in the diff, instead of guessing about code they cannot see.
 
+- 🔎 **Full-Scope Reference Context**:
+  - A PR diff carries only three unchanged lines around each hunk, so a guard clause just outside a hunk looks absent and gets reported as missing. Every agent is additionally given the **complete current source of each function and class the diff touches**, read from the checked-out tree via tree-sitter (Python, JS/JSX, TS/TSX, Go).
+  - That block is read-only: findings can still only be filed against added (`+`) lines of the diff.
+  - Tune with `max_context_chars` (default `60000`, `0` disables) and `max_scope_lines` (default `150`, above which a scope contributes its name only).
+
 - 📦 **Smart Auto-Chunking for Large PRs**:
   - Automatically splits large PR diffs into manageable chunks ($\le 35,000$ characters / ~350–400 lines of code) to review 100% of the diff sequentially without losing context or hitting API rate limits.
 
@@ -123,6 +128,8 @@ jobs:
 | `agents` | No | all enabled | One `slug: true\|false` per line to enable/disable individual agents. Valid slugs: `reliability`, `performance`, `maintainability`, `correctness`, `readability`. Omitted agents default to enabled. |
 | `min_severity` | No | `nit` | Lowest severity worth posting: `blocker`, `warning`, or `nit`. Findings below the threshold are discarded before anything is posted. |
 | `max_comments_per_agent` | No | `10` | Hard cap on findings kept per agent per diff chunk, most severe first. |
+| `max_context_chars` | No | `60000` | Budget for the read-only reference context (full source of every scope the diff touches). Set to `0` to disable it. |
+| `max_scope_lines` | No | `150` | A function or class longer than this contributes its name to the reference context but not its body. |
 
 ---
 
@@ -132,13 +139,16 @@ jobs:
 .
 ├── .github/
 │   ├── scripts/
-│   │   ├── ai_service.py       # Gemini API client, retries & model deranking
-│   │   ├── comment_filters.py  # Severity threshold, noise budget & position merging
-│   │   ├── config.py           # Environment variables, model hierarchy & severity settings
-│   │   ├── diff_parser.py      # Diff parsing, chunking & line mapping
-│   │   ├── github_service.py   # GitHub REST API service (Diff & Review comments)
-│   │   ├── review.py           # Main entrypoint orchestrating the 5 review agents
-│   │   └── schemas.py          # Definitive Pydantic schemas for AI outputs
+│   │   ├── ai_service.py         # Gemini API client, retries & model deranking
+│   │   ├── comment_filters.py    # Severity threshold, noise budget & same-line merging
+│   │   ├── config.py             # Environment variables, model hierarchy & severity settings
+│   │   ├── diff_parser.py        # Diff parsing, chunking & line anchoring
+│   │   ├── github_service.py     # GitHub REST API service (Diff & Review comments)
+│   │   ├── reference_context.py  # Full source of every scope the diff touches
+│   │   ├── review.py             # Main entrypoint orchestrating the 5 review agents
+│   │   ├── schemas.py            # Definitive Pydantic schemas for AI outputs
+│   │   ├── scope_resolver.py     # AST lookup of the functions/classes a diff touches
+│   │   └── tree_sitter_parsers.py # Per-extension tree-sitter parser factory
 │   ├── prompts/                # System prompts for the 5 specialized agents
 │   │   ├── _common.md          # Shared context limits, evidence bar & output contract
 │   │   ├── correctness.md

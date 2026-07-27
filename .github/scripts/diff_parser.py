@@ -8,6 +8,9 @@ _log = logging.getLogger(__name__)
 
 NEW_FILE_PATH_PREFIX = "+++ b/"
 
+# Only added lines may be commented on, so every anchor lands in the new file.
+COMMENT_SIDE = "RIGHT"
+
 
 # ponytail: splits unified diff into chunks by file boundaries (diff --git)
 def split_diff_into_chunks(diff_text: str, max_chars: int) -> list[str]:
@@ -47,32 +50,33 @@ class DiffHunk:
         self.header = header
         self.lines = lines
 
-    def get_modified_line_numbers(self) -> list[int]:
-        """Extract 1-indexed line numbers of added (+) lines in the new file."""
+    def iter_added_lines(self):
+        """Yield (new-file line number, raw diff line) for every added (+) line."""
         match = re.search(r"\+(\d+)(?:,(\d+))?", self.header)
         if not match:
-            return []
+            return
 
-        start_line = int(match.group(1))
-        modified_lines = []
-        current_new_line = start_line
-
+        current_new_line = int(match.group(1))
         for line in self.lines:
             if line.startswith("+"):
-                modified_lines.append(current_new_line)
+                yield current_new_line, line
                 current_new_line += 1
-            elif line.startswith("-"):
-                pass  # Deleted lines don't increment new file line counter
-            else:
-                current_new_line += 1  # Unchanged context line
+            elif not line.startswith("-"):
+                current_new_line += 1  # Deleted lines don't advance the new file counter
 
-        return modified_lines
+    def get_modified_line_numbers(self) -> list[int]:
+        """Extract 1-indexed line numbers of added (+) lines in the new file."""
+        return [line_number for line_number, _ in self.iter_added_lines()]
 
 
 class DiffFile:
     def __init__(self, path: str, hunks: list[DiffHunk]):
         self.path = path
         self.hunks = hunks
+
+    def iter_added_lines(self):
+        for hunk in self.hunks:
+            yield from hunk.iter_added_lines()
 
     def get_modified_line_numbers(self) -> list[int]:
         lines = []
@@ -118,26 +122,25 @@ def parse_diff(diff_text: str) -> list[DiffFile]:
     return files
 
 
-def map_comments_to_positions(
+def map_comments_to_lines(
     diff_files: list[DiffFile],
     ai_result: AgentReviewResult,
 ) -> list[dict]:
-    """Map AI lineContent to diff positions for inline comments."""
+    """Map AI lineContent to new-file line numbers for inline comments.
+
+    Anchoring uses `line` + `side` rather than a diff `position`. A position is an
+    offset into the diff text, so it silently shifts whenever the rendered diff
+    changes; a line number stays valid. Only added lines are commentable, hence
+    `side` is always the new file.
+    """
     comments = []
     line_map: dict[str, list[tuple[str, int]]] = {}
     for diff_file in diff_files:
-        pos = 0
-        for hunk in diff_file.hunks:
-            pos += 1  # the "@@ ... @@" hunk header line itself occupies a diff position
-            for raw_line in hunk.lines:
-                pos += 1
-                if raw_line.startswith("+"):
-                    normalized = re.sub(r"\s+", " ", raw_line.strip())
-                    if normalized not in line_map:
-                        line_map[normalized] = []
-                    line_map[normalized].append((diff_file.path, pos))
+        for line_number, raw_line in diff_file.iter_added_lines():
+            normalized = re.sub(r"\s+", " ", raw_line.strip())
+            line_map.setdefault(normalized, []).append((diff_file.path, line_number))
 
-    # ponytail: track used indices per normalized line string to avoid position collisions
+    # ponytail: track used indices per normalized line string to avoid anchor collisions
     used_indices: dict[str, int] = {}
 
     for review in ai_result.reviews:
@@ -151,12 +154,13 @@ def map_comments_to_positions(
             continue
 
         idx = used_indices.get(normalized, 0)
-        file_path, position = matches[min(idx, len(matches) - 1)]
+        file_path, line_number = matches[min(idx, len(matches) - 1)]
         used_indices[normalized] = idx + 1
 
         comments.append({
             "path": file_path,
-            "position": position,
+            "line": line_number,
+            "side": COMMENT_SIDE,
             "severity": review.severity,
             "rule_id": review.rule_id,
             "review_comment": review.review_comment,

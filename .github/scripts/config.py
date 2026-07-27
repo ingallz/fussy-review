@@ -25,6 +25,11 @@ MAX_CONCURRENT_AGENTS = _int_env("MAX_CONCURRENT_AGENTS", 3)
 # Noise budget: hard cap on findings kept per agent per chunk, mirroring the cap
 # the prompts ask for so a verbose model cannot flood the pull request anyway.
 MAX_COMMENTS_PER_AGENT = _int_env("MAX_COMMENTS_PER_AGENT", 10)
+# Reference context: full current source of every scope the diff touches, read off the
+# checked-out tree to compensate for git's three-line hunk window. MAX_SCOPE_LINES drops
+# the body of any single oversized function; MAX_CONTEXT_CHARS caps the block overall.
+MAX_CONTEXT_CHARS = _int_env("MAX_CONTEXT_CHARS", 60000)
+MAX_SCOPE_LINES = _int_env("MAX_SCOPE_LINES", 150)
 PROMPTS_DIR    = Path(__file__).parent.parent / "prompts"
 # Appended to every agent prompt: shared context limits, evidence bar, output contract.
 COMMON_PROMPT_FILE = "_common.md"
