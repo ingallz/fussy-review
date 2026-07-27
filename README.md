@@ -95,7 +95,7 @@ jobs:
         uses: actions/checkout@v5
 
       - name: Run Multi-Agent Code Review
-        uses: ingallz/fussy-review@v1
+        uses: ingallz/fussy-review@latest
         with:
           agents: |
             reliability: false
