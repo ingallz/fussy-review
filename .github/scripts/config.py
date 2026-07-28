@@ -16,6 +16,18 @@ def _int_env(name: str, default: int) -> int:
         return default
 
 
+def _float_env(name: str, default: float) -> float:
+    """Read a float env var, falling back to the default when unset or malformed."""
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        return float(raw)
+    except ValueError:
+        _log.warning(f"Invalid float value for {name}: {raw!r}; using default {default}.")
+        return default
+
+
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")
 REPO           = os.environ.get("GITHUB_REPOSITORY", "")
@@ -30,6 +42,9 @@ MAX_COMMENTS_PER_AGENT = _int_env("MAX_COMMENTS_PER_AGENT", 10)
 # the body of any single oversized function; MAX_CONTEXT_CHARS caps the block overall.
 MAX_CONTEXT_CHARS = _int_env("MAX_CONTEXT_CHARS", 60000)
 MAX_SCOPE_LINES = _int_env("MAX_SCOPE_LINES", 150)
+# Text similarity above which two findings are treated as the same underlying
+# issue even when nothing else matches (see `comment_filters.is_already_posted`).
+FUZZY_MATCH_THRESHOLD = _float_env("FUZZY_MATCH_THRESHOLD", 0.75)
 PROMPTS_DIR    = Path(__file__).parent.parent / "prompts"
 # Appended to every agent prompt: shared context limits, evidence bar, output contract.
 COMMON_PROMPT_FILE = "_common.md"
@@ -98,6 +113,11 @@ TRANSIENT_ERROR_KEYWORDS = (
 SEVERITY_ORDER = ("blocker", "warning", "nit")
 
 SEVERITY_EMOJI = {"blocker": "⛔", "warning": "⚠️", "nit": "💡"}
+
+# Separates the agent label, rule id, and severity inside a rendered finding's
+# header (see `review.format_comment_body`). Shared with `comment_filters` so the
+# regex that parses a rendered header back apart stays in sync with the template.
+FINDING_LABEL_SEPARATOR = " · "
 
 
 def _resolve_min_severity(raw: str) -> str:

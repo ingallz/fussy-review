@@ -9,6 +9,7 @@ HTTP_TIMEOUT_SECONDS = 120
 GET_MAX_RETRIES = 3
 RETRY_BACKOFF_BASE_SECONDS = 2.0
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
+GITHUB_API_PAGE_SIZE = 100
 
 try:
     import certifi
@@ -71,16 +72,18 @@ def gh_list_review_comments(repo: str, pr_number: str, github_token: str) -> lis
     comments = []
     page = 1
     while True:
-        url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}/comments?per_page=100&page={page}"
+        url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}/comments?per_page={GITHUB_API_PAGE_SIZE}&page={page}"
         page_comments = json.loads(_gh_request(url, headers={
             "Authorization": f"Bearer {github_token}",
             "Accept": "application/vnd.github+json",
             "X-GitHub-Api-Version": "2022-11-28",
         }, max_retries=GET_MAX_RETRIES).decode())
+        if not isinstance(page_comments, list):
+            raise RuntimeError(f"Unexpected GitHub API response while listing review comments: {page_comments}")
         if not page_comments:
             break
         comments.extend(page_comments)
-        if len(page_comments) < 100:
+        if len(page_comments) < GITHUB_API_PAGE_SIZE:
             break
         page += 1
     return comments

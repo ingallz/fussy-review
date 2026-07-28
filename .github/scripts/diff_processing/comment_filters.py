@@ -12,25 +12,31 @@ import difflib
 import hashlib
 import logging
 import re
-from config import SEVERITY_ORDER
+from dataclasses import dataclass
+from config import SEVERITY_ORDER, SEVERITY_EMOJI, FINDING_LABEL_SEPARATOR, FUZZY_MATCH_THRESHOLD
 from diff_processing.diff_parser import COMMENT_SIDE
 
 _log = logging.getLogger(__name__)
 
 _UNKNOWN_SEVERITY_RANK = len(SEVERITY_ORDER)
 
-# Text similarity above which two findings are treated as the same underlying
-# issue even when nothing else matches (see `is_already_posted`).
-_FUZZY_MATCH_THRESHOLD = 0.75
-
 _FINGERPRINT_MARKER = "fussy-review"
 _FINGERPRINT_RE = re.compile(rf"<!--\s*{_FINGERPRINT_MARKER}\s+fps=([0-9a-f,]+)\s*-->")
+_FINGERPRINT_HASH_LENGTH = 12
+
 # Mirrors `format_comment_body`'s template so a previous run's rendered comment can
-# be split back into its individual findings. The emoji class covers each severity
-# icon's base codepoint; `️?` swallows the variation selector "warning" carries.
+# be split back into its individual findings, built from the same constants the
+# template uses so the two can't silently drift apart. The emoji class covers
+# each severity icon's base codepoint; `️?` swallows the variation selector
+# "warning" carries. The lookahead requires a full header start (not just a bare
+# emoji) so a finding whose text happens to contain a paragraph starting with one
+# of these emoji doesn't get truncated there.
+_EMOJI_CLASS = "".join(dict.fromkeys(emoji[0] for emoji in SEVERITY_EMOJI.values()))
+_SEP = re.escape(FINDING_LABEL_SEPARATOR.strip())
+_HEADER_START = rf"[{_EMOJI_CLASS}]️?\s*\*\*\["
 _SEGMENT_RE = re.compile(
-    r"[⛔⚠\U0001F4A1]️?\s*\*\*\[[^·\]]+?·\s*(?:[^·\]]+?·\s*)?[^\]]+?\]\*\*\s*"
-    r"(?P<text>.*?)(?=\n\n[⛔⚠\U0001F4A1]|\n\n<!--|\Z)",
+    rf"{_HEADER_START}[^{_SEP}\]]+?{_SEP}\s*(?:[^{_SEP}\]]+?{_SEP}\s*)?[^\]]+?\]\*\*\s*"
+    rf"(?P<text>.*?)(?=\n\n{_HEADER_START}|\n\n<!--|\Z)",
     re.DOTALL,
 )
 
@@ -76,12 +82,12 @@ def merge_duplicate_lines(comments: list[dict]) -> list[dict]:
         if len(group) > 1:
             _log.debug(f"  Merging {len(group)} findings on {path} line {line}")
         body = "\n\n".join(c["body"] for c in group)
-        fps = ",".join(c["fp"] for c in group)
+        fingerprints = ",".join(c["fingerprint"] for c in group)
         merged.append({
             "path": path,
             "line": line,
             "side": COMMENT_SIDE,
-            "body": f"{body}\n\n<!-- {_FINGERPRINT_MARKER} fps={fps} -->",
+            "body": f"{body}\n\n<!-- {_FINGERPRINT_MARKER} fps={fingerprints} -->",
         })
     return merged
 
@@ -96,18 +102,24 @@ def compute_fingerprint(path: str, anchor: str, agent_label: str) -> str:
     real rule id) should still be recognized as a repeat.
     """
     digest = hashlib.sha256(f"{path}|{anchor}|{agent_label}".encode()).hexdigest()
-    return digest[:12]
+    return digest[:_FINGERPRINT_HASH_LENGTH]
 
 
-def index_existing_comments(existing: list[dict]) -> tuple[set[str], dict[str, list[str]]]:
-    """Build the lookup used to drop findings already posted in a previous run.
+@dataclass
+class ExistingComments:
+    """Lookup used to drop findings already posted in a previous run.
 
-    Returns `(fingerprints, texts_by_path)`: the fingerprint set catches exact
-    repeats via the marker `merge_duplicate_lines` embeds. `texts_by_path` is a
-    fallback for comments posted before this marker existed, or for a finding the
-    model reworded enough that its anchor no longer matches — it holds each
-    previously rendered finding's plain text, per file, for a fuzzy-match pass.
+    `fingerprints` catches exact repeats via the marker `merge_duplicate_lines`
+    embeds. `texts_by_path` is a fallback for comments posted before this marker
+    existed, or for a finding the model reworded enough that its anchor no longer
+    matches — it holds each previously rendered finding's plain text, per file,
+    for a fuzzy-match pass.
     """
+    fingerprints: set[str]
+    texts_by_path: dict[str, list[str]]
+
+
+def index_existing_comments(existing: list[dict]) -> ExistingComments:
     fingerprints: set[str] = set()
     texts_by_path: dict[str, list[str]] = {}
     for comment in existing:
@@ -118,20 +130,20 @@ def index_existing_comments(existing: list[dict]) -> tuple[set[str], dict[str, l
             fingerprints.update(match.group(1).split(","))
         for segment in _SEGMENT_RE.finditer(body):
             texts_by_path.setdefault(path, []).append(segment.group("text").strip())
-    return fingerprints, texts_by_path
+    return ExistingComments(fingerprints, texts_by_path)
 
 
-def is_already_posted(comment: dict, existing_fps: set[str], existing_texts: dict[str, list[str]]) -> bool:
-    if comment["fp"] in existing_fps:
+def is_already_posted(comment: dict, existing_fingerprints: set[str], existing_texts: dict[str, list[str]]) -> bool:
+    if comment["fingerprint"] in existing_fingerprints:
         return True
     return any(
-        difflib.SequenceMatcher(None, comment["review_comment"], text).ratio() >= _FUZZY_MATCH_THRESHOLD
+        difflib.SequenceMatcher(None, comment["review_comment"], text).ratio() >= FUZZY_MATCH_THRESHOLD
         for text in existing_texts.get(comment["path"], [])
     )
 
 
 def drop_already_posted(
-    comments: list[dict], existing_fps: set[str], existing_texts: dict[str, list[str]]
+    comments: list[dict], existing_fingerprints: set[str], existing_texts: dict[str, list[str]]
 ) -> list[dict]:
     """Filter out findings a previous action run already posted on this PR."""
-    return [c for c in comments if not is_already_posted(c, existing_fps, existing_texts)]
+    return [c for c in comments if not is_already_posted(c, existing_fingerprints, existing_texts)]

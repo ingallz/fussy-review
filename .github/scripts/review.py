@@ -13,7 +13,7 @@ from functools import lru_cache
 from config import (
     PR_NUMBER, REPO, GITHUB_TOKEN, MAX_DIFF_CHARS, AGENTS, PROMPTS_DIR,
     MAX_CONCURRENT_AGENTS, MAX_COMMENTS_PER_AGENT, MIN_SEVERITY,
-    COMMON_PROMPT_FILE, SEVERITY_EMOJI,
+    COMMON_PROMPT_FILE, SEVERITY_EMOJI, FINDING_LABEL_SEPARATOR,
 )
 from services.github_service import gh_get_diff, gh_post_review, gh_list_review_comments
 from diff_processing.diff_parser import parse_diff, map_comments_to_lines, split_diff_into_chunks
@@ -32,7 +32,17 @@ class ReviewContext:
     total_agents: int
     diff_files: list
     user_msg: str
-    existing_fps: set
+    existing_fingerprints: set
+    existing_texts: dict
+
+
+@dataclass
+class RunConfig:
+    """Settings shared across every chunk in a run, kept out of process_chunk's
+    positional parameters so adding a new run-wide setting doesn't touch its call site."""
+    num_chunks: int
+    total_agents: int
+    existing_fingerprints: set
     existing_texts: dict
 
 
@@ -47,8 +57,8 @@ def load_system_prompt(slug: str) -> str:
 
 def format_comment_body(severity: str, rule_id: str, review_comment: str, agent_label: str) -> str:
     emoji = SEVERITY_EMOJI.get(severity, "💡")
-    rule = f"{rule_id} · " if rule_id and rule_id != "BEYOND" else ""
-    return f"{emoji} **[{agent_label} · {rule}{severity}]** {review_comment}"
+    rule = f"{rule_id}{FINDING_LABEL_SEPARATOR}" if rule_id and rule_id != "BEYOND" else ""
+    return f"{emoji} **[{agent_label}{FINDING_LABEL_SEPARATOR}{rule}{severity}]** {review_comment}"
 
 
 def run_agent(i, slug, label, ctx: ReviewContext) -> list[dict] | None:
@@ -80,8 +90,8 @@ def run_agent(i, slug, label, ctx: ReviewContext) -> list[dict] | None:
         print(f"    Dropped {dropped} finding(s) below '{MIN_SEVERITY}' or over the noise budget.")
 
     for comment in kept:
-        comment["fp"] = compute_fingerprint(comment["path"], comment["anchor"], label)
-    fresh = drop_already_posted(kept, ctx.existing_fps, ctx.existing_texts)
+        comment["fingerprint"] = compute_fingerprint(comment["path"], comment["anchor"], label)
+    fresh = drop_already_posted(kept, ctx.existing_fingerprints, ctx.existing_texts)
     repeated = len(kept) - len(fresh)
     if repeated:
         print(f"    Skipped {repeated} finding(s) already posted in a previous run.")
@@ -104,10 +114,10 @@ def validate_required_env():
         sys.exit(1)
 
 
-def process_chunk(chunk, chunk_idx, num_chunks, total_agents, existing_fps, existing_texts) -> int:
-    if num_chunks > 1:
+def process_chunk(chunk, chunk_idx, config: RunConfig) -> int:
+    if config.num_chunks > 1:
         print(f"\n==================================================")
-        print(f"📦 [Chunk {chunk_idx}/{num_chunks}] Size: {len(chunk):,} chars")
+        print(f"📦 [Chunk {chunk_idx}/{config.num_chunks}] Size: {len(chunk):,} chars")
         print(f"==================================================")
 
     diff_files = parse_diff(chunk)
@@ -117,7 +127,10 @@ def process_chunk(chunk, chunk_idx, num_chunks, total_agents, existing_fps, exis
     if reference:
         print(f"  Added {len(reference):,} chars of enclosing-scope reference context.")
     user_msg = f"{reference}## DIFF TO REVIEW\n\n```diff\n{chunk}\n```"
-    ctx = ReviewContext(chunk_idx, num_chunks, total_agents, diff_files, user_msg, existing_fps, existing_texts)
+    ctx = ReviewContext(
+        chunk_idx, config.num_chunks, config.total_agents, diff_files, user_msg,
+        config.existing_fingerprints, config.existing_texts,
+    )
 
     failures = 0
     findings = []
@@ -170,9 +183,13 @@ def main():
     diff = gh_get_diff(REPO, PR_NUMBER, GITHUB_TOKEN)
     diff_len = len(diff)
 
-    existing_comments = gh_list_review_comments(REPO, PR_NUMBER, GITHUB_TOKEN)
-    existing_fps, existing_texts = index_existing_comments(existing_comments)
-    print(f"Found {len(existing_comments)} existing review comment(s) ({len(existing_fps)} fingerprinted) from previous runs.")
+    try:
+        existing_comments = gh_list_review_comments(REPO, PR_NUMBER, GITHUB_TOKEN)
+    except Exception as exc:
+        print(f"⚠️  Failed to fetch existing review comments, proceeding without dedup: {exc}", file=sys.stderr)
+        existing_comments = []
+    existing_fingerprints, existing_texts = index_existing_comments(existing_comments)
+    print(f"Found {len(existing_comments)} existing review comment(s) ({len(existing_fingerprints)} fingerprinted) from previous runs.")
 
     chunks = split_diff_into_chunks(diff, MAX_DIFF_CHARS)
     num_chunks = len(chunks)
@@ -182,11 +199,11 @@ def main():
     else:
         print(f"Loaded diff ({diff_len:,} chars)")
 
-    total_agents = len(AGENTS)
+    config = RunConfig(num_chunks, len(AGENTS), existing_fingerprints, existing_texts)
 
     total_failures = 0
     for chunk_idx, chunk in enumerate(chunks, 1):
-        total_failures += process_chunk(chunk, chunk_idx, num_chunks, total_agents, existing_fps, existing_texts)
+        total_failures += process_chunk(chunk, chunk_idx, config)
 
     if total_failures:
         print(f"\n❌ {total_failures} agent run(s) failed. See warnings above.", file=sys.stderr)
