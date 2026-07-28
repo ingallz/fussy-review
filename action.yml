@@ -1,8 +1,16 @@
 name: "Multi-Agent PR Review"
-description: "5 independent Gemini agents review Readability, Correctness, Maintainability, Performance, and Reliability."
+description: "5 independent AI agents (Gemini or NVIDIA NIM) review Readability, Correctness, Maintainability, Performance, and Reliability."
 author: "fussy-review"
 
 inputs:
+  provider:
+    description: "Model backend: `gemini` (needs GEMINI_API_KEY) or `nvidia` for NVIDIA NIM (needs NVIDIA_API_KEY)."
+    required: false
+    default: "gemini"
+  model:
+    description: "Pin the model to start from, e.g. `gemini-3.6-flash` or `z-ai/glm-5.2`. Defaults to the strongest model in the selected provider's fallback ladder."
+    required: false
+    default: ""
   agents:
     description: "Per-agent toggle, one `slug: true|false` per line (reliability, performance, maintainability, correctness, readability). Omitted agents default to enabled."
     required: false
@@ -45,7 +53,10 @@ runs:
     - name: Run 5-agent code review
       shell: bash
       env:
+        AI_PROVIDER:    ${{ inputs.provider }}
+        AI_MODEL:       ${{ inputs.model }}
         GEMINI_API_KEY: ${{ env.GEMINI_API_KEY }}
+        NVIDIA_API_KEY: ${{ env.NVIDIA_API_KEY }}
         GITHUB_TOKEN:   ${{ github.token }}
         GITHUB_REPOSITORY: ${{ github.repository }}
         PR_NUMBER:      ${{ github.event.pull_request.number }}

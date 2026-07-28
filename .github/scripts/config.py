@@ -3,6 +3,8 @@ import os
 from pathlib import Path
 from typing import Callable, TypeVar
 
+from model_catalog import models_for
+
 _log = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
@@ -29,7 +31,31 @@ def _float_env(name: str, default: float) -> float:
     return _typed_env(name, default, float)
 
 
+KNOWN_PROVIDERS = ("gemini", "nvidia")
+
+
+def _resolve_provider(raw: str, default: str = "gemini") -> str:
+    """Which model backend answers every agent request this run."""
+    value = raw.strip().lower()
+    if not value:
+        return default
+    if value not in KNOWN_PROVIDERS:
+        _log.warning(f"Unknown AI_PROVIDER {raw!r}; expected one of {', '.join(KNOWN_PROVIDERS)}. Falling back to '{default}'.")
+        return default
+    return value
+
+
+AI_PROVIDER    = _resolve_provider(os.environ.get("AI_PROVIDER", ""))
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
+NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
+# Points at NVIDIA Build by default; override to review through a self-hosted NIM container.
+NVIDIA_BASE_URL = os.environ.get("NVIDIA_BASE_URL", "").strip() or "https://integrate.api.nvidia.com/v1"
+# Low but non-zero: reviews should be near-deterministic without the degenerate
+# repetition greedy decoding can fall into on long, structured outputs.
+NVIDIA_TEMPERATURE = _float_env("NVIDIA_TEMPERATURE", 0.2)
+# Shared by the visible answer and, on reasoning models, the thinking that precedes
+# it — hence far above what ten findings alone would need.
+NVIDIA_MAX_TOKENS = _int_env("NVIDIA_MAX_TOKENS", 16384)
 GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")
 REPO           = os.environ.get("GITHUB_REPOSITORY", "")
 PR_NUMBER      = os.environ.get("PR_NUMBER", "")
@@ -101,24 +127,36 @@ _agents_config = _parse_agents_config(os.environ.get("AGENTS_CONFIG", ""))
 
 AGENTS = [(slug, label) for slug, label in _ALL_AGENTS if _agents_config.get(slug, True)]
 
-# Ordered strongest first; deranking only ever walks down this list, so the first
-# entry is also the default. Retired models are removed rather than left to 404,
-# since each dead entry burns retry budget before a working model is reached.
-# Single source of truth for model order and its RPM limit, so the two never drift.
-_MODELS = [
-    ("gemini-3.6-flash", 5),
-    ("gemini-3.5-flash", 5),
-    ("gemini-3-flash-preview", 5),
-    ("gemini-3.5-flash-lite", 15),
-    ("gemini-3.1-flash-lite", 15),
-]
+_MODELS = models_for(AI_PROVIDER)
 
 MODEL_HIERARCHY = [name for name, _ in _MODELS]
 RPM_LIMITS = dict(_MODELS)
 
+
+def _resolve_default_model() -> str:
+    """Pin the model to start from: `AI_MODEL`, or the provider-specific
+    `GEMINI_MODEL` / `NVIDIA_MODEL`. Deranking only ever moves down
+    `MODEL_HIERARCHY`, so the default is its first (strongest) entry — a default
+    taken from the middle would permanently forfeit every stronger model above it.
+    """
+    for name in ("AI_MODEL", f"{AI_PROVIDER.upper()}_MODEL"):
+        override = os.environ.get(name, "").strip()
+        if override:
+            return override
+    return MODEL_HIERARCHY[0]
+
+
+DEFAULT_MODEL = _resolve_default_model()
+
+# NVIDIA's larger reasoning models routinely spend more than a minute on a full diff
+# chunk, so they get a longer per-request ceiling than Gemini's flash tier needs.
+_DEFAULT_REQUEST_TIMEOUT_S = {"gemini": 120, "nvidia": 300}
+REQUEST_TIMEOUT_S = _int_env("REQUEST_TIMEOUT_S", _DEFAULT_REQUEST_TIMEOUT_S[AI_PROVIDER])
+REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_S * 1000  # the Gemini SDK takes milliseconds
+
 TRANSIENT_ERROR_KEYWORDS = (
-    "429", "resource_exhausted", "504", "503", "gateway timeout",
-    "timed out", "timeout", "404", "not found",
+    "429", "resource_exhausted", "resourceexhausted", "504", "503", "gateway timeout",
+    "timed out", "timeout", "404", "not found", "410", "end of life", "overloaded",
 )
 
 # Ordered most to least severe; index doubles as the sort/threshold rank.
