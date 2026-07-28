@@ -110,6 +110,23 @@ def merge_duplicate_lines(comments: list[Finding]) -> list[ReviewComment]:
     return merged
 
 
+def escape_html_comments(text: str) -> str:
+    """Neutralize `<!--`/`-->` in AI-generated text before it's posted or compared.
+
+    review_comment can quote attacker-controlled diff content verbatim. Left
+    unescaped, that quoted text could contain a forged `<!-- fussy-review fps=... -->`
+    marker, which a later run's `index_existing_comments` would parse back out and
+    use to silently mark a real future finding as already posted (see `_FINGERPRINT_RE`).
+
+    Lives here (rather than in `review.py`, where it's also used to render the posted
+    body) so `is_already_posted` can apply the exact same transformation before
+    comparing a fresh `review_comment` against already-escaped text pulled from
+    previously posted comments — otherwise a finding quoting `<!--` or `-->` would
+    never match its own earlier posting and get duplicated.
+    """
+    return text.replace("<!--", "&lt;!--").replace("-->", "--&gt;")
+
+
 def compute_fingerprint(path: str, anchor: str, agent_label: str) -> str:
     """Stable id for "same agent, same line" across runs, independent of wording.
 
@@ -168,7 +185,7 @@ def is_already_posted(comment: Finding, existing: ExistingComments) -> bool:
     """
     if comment["fingerprint"] in existing.fingerprints:
         return True
-    review_comment = comment["review_comment"].strip()
+    review_comment = escape_html_comments(comment["review_comment"].strip())
     matcher = difflib.SequenceMatcher(None, review_comment)
     for text in existing.texts_by_path.get(comment["path"], []):
         if review_comment == text:

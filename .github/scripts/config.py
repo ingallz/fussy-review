@@ -16,7 +16,8 @@ def _typed_env(name: str, default: _T, cast: Callable[[str], _T]) -> _T:
     try:
         return cast(raw)
     except ValueError:
-        _log.warning(f"Invalid {cast.__name__} value for {name}: {raw!r}; using default {default}.")
+        cast_name = getattr(cast, "__name__", "value")
+        _log.warning(f"Invalid {cast_name} value for {name}: {raw!r}; using default {default}.")
         return default
 
 

@@ -21,7 +21,7 @@ from diff_processing.diff_parser import (
 )
 from diff_processing.comment_filters import (
     ExistingComments, filter_by_min_severity, apply_noise_budget, merge_duplicate_lines,
-    compute_fingerprint, index_existing_comments, drop_already_posted,
+    compute_fingerprint, index_existing_comments, drop_already_posted, escape_html_comments,
 )
 from services.ai_service import gemini
 from code_context.reference_context import build_reference_context
@@ -55,21 +55,10 @@ def load_system_prompt(slug: str) -> str:
     return f"{agent_prompt}\n\n{common_prompt}"
 
 
-def _escape_html_comments(text: str) -> str:
-    """Neutralize `<!--`/`-->` in AI-generated text before it's posted.
-
-    review_comment can quote attacker-controlled diff content verbatim. Left
-    unescaped, that quoted text could contain a forged `<!-- fussy-review fps=... -->`
-    marker, which a later run's `index_existing_comments` would parse back out and
-    use to silently mark a real future finding as already posted (see `_FINGERPRINT_RE`).
-    """
-    return text.replace("<!--", "&lt;!--").replace("-->", "--&gt;")
-
-
 def format_comment_body(severity: str, rule_id: str, review_comment: str, agent_label: str) -> str:
     emoji = SEVERITY_EMOJI.get(severity, "💡")
     rule = f"{rule_id}{FINDING_LABEL_SEPARATOR}" if rule_id and rule_id != "BEYOND" else ""
-    safe_comment = _escape_html_comments(review_comment)
+    safe_comment = escape_html_comments(review_comment)
     return f"{emoji} **[{agent_label}{FINDING_LABEL_SEPARATOR}{rule}{severity}]** {safe_comment}"
 
 
@@ -190,7 +179,7 @@ def main():
     validate_required_env()
 
     print(f"Fetching diff and existing review comments for PR #{PR_NUMBER} in {REPO}…")
-    with ThreadPoolExecutor(max_workers=2) as executor:
+    with ThreadPoolExecutor() as executor:
         diff_future = executor.submit(gh_get_diff, REPO, PR_NUMBER, GITHUB_TOKEN)
         comments_future = executor.submit(gh_list_review_comments, REPO, PR_NUMBER, GITHUB_TOKEN)
         diff = diff_future.result()
