@@ -1,3 +1,5 @@
+"""Retries, rate limiting and model deranking around a `ModelProvider` call."""
+
 import time
 import logging
 import threading
@@ -12,8 +14,6 @@ from config import (
 from schemas import AgentReviewResult
 from services.providers import ModelProvider, TransientProviderError
 
-T = TypeVar("T", bound=BaseModel)
-
 _log = logging.getLogger(__name__)
 
 # Safety net for the whole retry+derank sequence, in case the SDK-level timeout never
@@ -26,49 +26,14 @@ BACKOFF_MULTIPLIER = 2
 # downgrading keeps a passing spike from silently moving the whole review onto a
 # weaker model, which costs far more in review quality than it saves in latency.
 ATTEMPTS_PER_MODEL = 2
+
 _last_request_time: dict[str, float] = {}
 _rate_limit_lock = threading.Lock()
 # Shared executor for enforcing OVERALL_TIMEOUT_S on the blocking provider call;
 # reused across calls instead of spinning up a new thread per invocation.
 _timeout_executor = concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_AGENTS)
 
-
-def get_rate_limit_delay(model: str) -> float:
-    rpm = RPM_LIMITS.get(model, 10)
-    if rpm <= 0:
-        _log.warning(f"Invalid RPM limit ({rpm}) for model {model}; falling back to 10.")
-        rpm = 10
-    return 60.0 / rpm
-
-
-# ponytail: returns next fallback model without mutating persistent model state across agent runs
-def get_next_deranked_model(current_model: str) -> str | None:
-    if current_model in MODEL_HIERARCHY:
-        idx = MODEL_HIERARCHY.index(current_model)
-        if idx + 1 < len(MODEL_HIERARCHY):
-            return MODEL_HIERARCHY[idx + 1]
-    elif MODEL_HIERARCHY:
-        return MODEL_HIERARCHY[0]
-    return None
-
-
-def enforce_rate_limit(model: str):
-    delay = get_rate_limit_delay(model)
-    with _rate_limit_lock:
-        now = time.time()
-        next_allowed = max(now, _last_request_time.get(model, 0.0) + delay)
-        _last_request_time[model] = next_allowed
-        wait = next_allowed - now
-    if wait > 0:
-        _log.info(f"⏳ Rate limiting: waiting {wait:.1f}s before request (model: {model})")
-        time.sleep(wait)
-
-
-def is_transient_error(exc: BaseException) -> bool:
-    if isinstance(exc, TransientProviderError):
-        return True
-    msg = str(exc).lower()
-    return any(err in msg for err in TRANSIENT_ERROR_KEYWORDS)
+T = TypeVar("T", bound=BaseModel)
 
 
 def generate_review(
@@ -138,3 +103,41 @@ def generate_review(
     except concurrent.futures.TimeoutError:
         _log.error(f"{prefix}{provider.label} call exceeded overall timeout of {OVERALL_TIMEOUT_S}s; aborting.")
         raise
+
+
+def is_transient_error(exc: BaseException) -> bool:
+    if isinstance(exc, TransientProviderError):
+        return True
+    msg = str(exc).lower()
+    return any(err in msg for err in TRANSIENT_ERROR_KEYWORDS)
+
+
+def enforce_rate_limit(model: str):
+    delay = get_rate_limit_delay(model)
+    with _rate_limit_lock:
+        now = time.time()
+        next_allowed = max(now, _last_request_time.get(model, 0.0) + delay)
+        _last_request_time[model] = next_allowed
+        wait = next_allowed - now
+    if wait > 0:
+        _log.info(f"⏳ Rate limiting: waiting {wait:.1f}s before request (model: {model})")
+        time.sleep(wait)
+
+
+def get_rate_limit_delay(model: str) -> float:
+    rpm = RPM_LIMITS.get(model, 10)
+    if rpm <= 0:
+        _log.warning(f"Invalid RPM limit ({rpm}) for model {model}; falling back to 10.")
+        rpm = 10
+    return 60.0 / rpm
+
+
+# ponytail: returns next fallback model without mutating persistent model state across agent runs
+def get_next_deranked_model(current_model: str) -> str | None:
+    if current_model in MODEL_HIERARCHY:
+        idx = MODEL_HIERARCHY.index(current_model)
+        if idx + 1 < len(MODEL_HIERARCHY):
+            return MODEL_HIERARCHY[idx + 1]
+    elif MODEL_HIERARCHY:
+        return MODEL_HIERARCHY[0]
+    return None

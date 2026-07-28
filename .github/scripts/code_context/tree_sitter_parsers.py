@@ -14,40 +14,6 @@ _log = logging.getLogger(__name__)
 _PARSERS = {}
 
 
-def _load_python_language(_ext):
-    import tree_sitter_python as tspy
-    return tspy.language()
-
-
-def _load_javascript_language(_ext):
-    import tree_sitter_javascript as tsjs
-    return tsjs.language()
-
-
-def _load_typescript_language(ext):
-    import tree_sitter_typescript as tsts
-    lang_fn = getattr(tsts, "language_tsx", None) if ext == ".tsx" else getattr(tsts, "language_typescript", None)
-    if not lang_fn:
-        lang_fn = getattr(tsts, "language", None)
-    return lang_fn() if lang_fn else None
-
-
-def _load_go_language(_ext):
-    import tree_sitter_go as tsgo
-    return tsgo.language()
-
-
-_LANGUAGE_LOADERS = {
-    ".py": _load_python_language,
-    ".js": _load_javascript_language,
-    ".jsx": _load_javascript_language,
-    ".mjs": _load_javascript_language,
-    ".ts": _load_typescript_language,
-    ".tsx": _load_typescript_language,
-    ".go": _load_go_language,
-}
-
-
 def get_parser_for_file(file_path: str):
     """Return a cached tree-sitter parser for the file's extension, or None."""
     ext = Path(file_path).suffix.lower()
@@ -77,3 +43,39 @@ def get_parser_for_file(file_path: str):
 
     _PARSERS[ext] = parser
     return parser
+
+
+def _load_python_language(_ext):
+    import tree_sitter_python as tspy
+    return tspy.language()
+
+
+def _load_javascript_language(_ext):
+    import tree_sitter_javascript as tsjs
+    return tsjs.language()
+
+
+def _load_typescript_language(ext):
+    import tree_sitter_typescript as tsts
+    lang_fn = getattr(tsts, "language_tsx", None) if ext == ".tsx" else getattr(tsts, "language_typescript", None)
+    if not lang_fn:
+        lang_fn = getattr(tsts, "language", None)
+    return lang_fn() if lang_fn else None
+
+
+def _load_go_language(_ext):
+    import tree_sitter_go as tsgo
+    return tsgo.language()
+
+
+# Dispatch table for the loaders above, so it lives beside them rather than in the
+# constants block: naming a function requires that function to already be defined.
+_LANGUAGE_LOADERS = {
+    ".py": _load_python_language,
+    ".js": _load_javascript_language,
+    ".jsx": _load_javascript_language,
+    ".mjs": _load_javascript_language,
+    ".ts": _load_typescript_language,
+    ".tsx": _load_typescript_language,
+    ".go": _load_go_language,
+}

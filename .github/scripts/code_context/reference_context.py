@@ -35,14 +35,6 @@ _FENCE_LANGUAGE = {
 _BLOCK_SEPARATOR = "\n\n"
 
 
-def _render_block(path: str, match: ScopeMatch, source: str | None) -> str:
-    header = f"### `{path}` — {match.label} (lines {match.start_line}-{match.end_line})"
-    if source is None:
-        return f"{header}\n_Body omitted: this scope is longer than {MAX_SCOPE_LINES} lines._"
-    language = _FENCE_LANGUAGE.get(Path(path).suffix.lower(), "")
-    return f"{header}\n```{language}\n{source}\n```"
-
-
 def build_reference_context(diff_files) -> str:
     """Render the reference block for every scope the diff touches, or "" if there is none.
 
@@ -73,3 +65,11 @@ def build_reference_context(diff_files) -> str:
         # to stay silent — which costs every finding in an unsupported language.
         return REFERENCE_HEADER + _BLOCK_SEPARATOR + NO_CONTEXT_NOTE + _BLOCK_SEPARATOR
     return REFERENCE_HEADER + _BLOCK_SEPARATOR + _BLOCK_SEPARATOR.join(blocks) + _BLOCK_SEPARATOR
+
+
+def _render_block(path: str, match: ScopeMatch, source: str | None) -> str:
+    header = f"### `{path}` — {match.label} (lines {match.start_line}-{match.end_line})"
+    if source is None:
+        return f"{header}\n_Body omitted: this scope is longer than {MAX_SCOPE_LINES} lines._"
+    language = _FENCE_LANGUAGE.get(Path(path).suffix.lower(), "")
+    return f"{header}\n```{language}\n{source}\n```"

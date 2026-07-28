@@ -194,10 +194,15 @@ Additional knobs are read straight from the environment (`env:`) and rarely need
 │   │   │   │   ├── gemini_provider.py  # Google Gemini backend (google-genai)
 │   │   │   │   └── nvidia_provider.py  # NVIDIA NIM backend (OpenAI-compatible)
 │   │   │   ├── ai_service.py         # Rate limiting, retries & model deranking
-│   │   │   └── github_service.py     # GitHub REST API service (Diff, review & PR comments)
+│   │   │   ├── conversation_service.py # PR conversation (issue) comments
+│   │   │   ├── github_service.py     # GitHub REST API service (Diff, review & PR comments)
+│   │   │   └── http_client.py        # Shared GitHub request headers, retries & TLS setup
 │   │   ├── reporting/
 │   │   │   └── fix_prompt.py         # Whole run's findings as one paste-ready AI prompt
-│   │   ├── config.py             # Environment variables, model hierarchies & severity settings
+│   │   ├── config.py             # Every setting resolved from the environment (values only)
+│   │   ├── config_resolvers.py   # Validation & normalization behind each config setting
+│   │   ├── env_readers.py        # Typed env-var readers (int/float/bool)
+│   │   ├── model_catalog.py      # Per-provider model ladders & their RPM limits
 │   │   ├── review.py             # Main entrypoint orchestrating the 5 review agents
 │   │   └── schemas.py            # Definitive Pydantic schemas for AI outputs
 │   ├── prompts/                # System prompts for the 5 specialized agents

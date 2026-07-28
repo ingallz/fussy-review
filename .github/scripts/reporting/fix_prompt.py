@@ -41,83 +41,45 @@ _REQUIREMENTS = """\
    rejected and why."""
 
 
-def _rank(finding: Finding) -> int:
-    return severity_rank(finding.get("severity", "warning"))
+def build_fix_prompt(findings: list[Finding], repo: str, pr_number: str) -> str:
+    """Build the summary comment: a collapsed disclosure holding one fenced prompt.
 
-
-def _fence_for(text: str, minimum: int = 3) -> str:
-    """Shortest backtick run that can delimit `text` without being closed early by it."""
-    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
-    return "`" * max(minimum, longest + 1)
-
-
-def _inline_code(text: str) -> str:
-    """Wrap `text` as inline code, padding when it would otherwise collide with the fence.
-
-    One backtick unless the text itself contains a run: three would read as the start of
-    a fenced block rather than an inline span.
+    `findings` must already be render-ready — each carrying the `agent`, `severity`,
+    `rule_id`, `path`, `line`, `anchor`, and `review_comment` fields `format_findings`
+    sets upstream. Findings are truncated least-severe-first to fit GitHub's comment
+    size limit (`MAX_COMMENT_CHARS`); when the omitted count is non-zero, a note says
+    so. Returns a self-contained GitHub-flavored Markdown block: a `<details>`
+    disclosure wrapping one fenced ```markdown code block, ready to post as-is.
     """
-    fence = _fence_for(text, minimum=1)
-    pad = " " if text.startswith("`") or text.endswith("`") else ""
-    return f"{fence}{pad}{text}{pad}{fence}"
-
-
-def _label(finding: Finding) -> str:
-    """`⛔ blocker · Correctness · C3` — severity, the agent that filed it, its rule."""
-    severity = finding.get("severity", "warning")
-    emoji = SEVERITY_EMOJI.get(severity, "💡")
-    rule_id = finding.get("rule_id", "")
-    label_parts = [finding.get("agent"), rule_id]
-    label_parts = [part for part in label_parts if part and part != _BEYOND_RULE_ID]
-    parts = [f"{emoji} {severity}", *label_parts]
-    return FINDING_LABEL_SEPARATOR.join(parts)
-
-
-def _render_finding(finding: Finding) -> str:
-    """One findings-list entry: where it is, what the code says, what is wrong with it."""
-    comment = " ".join((finding.get("review_comment") or "").split())
-    lines = [f"- **Line {finding.get('line', '?')}** — {_label(finding)}"]
-    anchor = finding.get("anchor")
-    if anchor:
-        lines.append(f"  - Code: {_inline_code(anchor)}")
-    lines.append(f"  - Issue: {comment}")
-    return "\n".join(lines)
-
-
-def _group_by_path(findings: list[Finding]) -> dict[str, list[Finding]]:
-    """Group findings under their file, files alphabetical and findings by line.
-
-    Grouping by file keeps every finding for a file adjacent, so an agent acting on
-    the prompt opens each file once instead of revisiting it per finding.
-    """
-    grouped: dict[str, list[Finding]] = {}
-    for finding in sorted(findings, key=lambda f: (f.get("path", ""), f.get("line", 0))):
-        grouped.setdefault(finding.get("path", "unknown"), []).append(finding)
-    return grouped
-
-
-def _render_sections(findings: list[Finding]) -> str:
-    """Render one `### path` section per file, each listing that file's findings."""
-    return "\n\n".join(
-        "\n".join([f"### `{path}`", "", *[_render_finding(f) for f in group]])
-        for path, group in _group_by_path(findings).items()
+    # Measure the wrapper against the worst case — every finding kept (the longest
+    # possible severity breakdown and finding count) and the omission note present —
+    # so the reserved budget can only overestimate, never underestimate, what the
+    # wrapper actually costs once `_render_findings` returns its real body.
+    worst_case_wrapper = _wrap_in_details(
+        _build_header("", len(findings), len(findings), repo, pr_number),
+        len(findings),
+        findings,
     )
+    budget = max(MAX_COMMENT_CHARS - len(worst_case_wrapper), 0)
+    body, kept = _render_findings(findings, budget)
+    omitted = len(findings) - len(kept)
+    total = len(kept)
+    return _wrap_in_details(_build_header(body, total, omitted, repo, pr_number), total, kept)
 
 
-def _render_findings(findings: list[Finding], budget: int) -> tuple[str, list[Finding]]:
-    """Render the per-file findings sections within `budget` chars.
-
-    Returns the text and the findings it covers. Anything that does not fit is dropped
-    least-severe-first: GitHub rejects an over-long body outright, so losing a nit beats
-    losing the whole comment. If even the single most severe finding's section does not
-    fit, it is dropped too — the returned text never exceeds `budget`.
-    """
-    by_severity = sorted(findings, key=_rank)
-    sections = _render_sections(by_severity)
-    while len(sections) > budget and by_severity:
-        by_severity.pop()
-        sections = _render_sections(by_severity)
-    return sections, by_severity
+def _wrap_in_details(header: str, total: int, kept: list[Finding]) -> str:
+    """Collapse `header` behind a `<details>` disclosure, fenced so GitHub adds a copy button."""
+    fence = _fence_for(header)
+    return "\n".join([
+        f"<details><summary>🤖 <b>Fix-it prompt</b> — copy this to your AI coding agent "
+        f"({total} finding(s): {_severity_breakdown(kept)})</summary>",
+        "",
+        f"{fence}markdown",
+        header,
+        fence,
+        "",
+        "</details>",
+    ])
 
 
 def _severity_breakdown(findings: list[Finding]) -> str:
@@ -147,42 +109,80 @@ def _build_header(body: str, total: int, omitted: int, repo: str, pr_number: str
     return header
 
 
-def _wrap_in_details(header: str, total: int, kept: list[Finding]) -> str:
-    """Collapse `header` behind a `<details>` disclosure, fenced so GitHub adds a copy button."""
-    fence = _fence_for(header)
-    return "\n".join([
-        f"<details><summary>🤖 <b>Fix-it prompt</b> — copy this to your AI coding agent "
-        f"({total} finding(s): {_severity_breakdown(kept)})</summary>",
-        "",
-        f"{fence}markdown",
-        header,
-        fence,
-        "",
-        "</details>",
-    ])
+def _render_findings(findings: list[Finding], budget: int) -> tuple[str, list[Finding]]:
+    """Render the per-file findings sections within `budget` chars.
 
-
-def build_fix_prompt(findings: list[Finding], repo: str, pr_number: str) -> str:
-    """Build the summary comment: a collapsed disclosure holding one fenced prompt.
-
-    `findings` must already be render-ready — each carrying the `agent`, `severity`,
-    `rule_id`, `path`, `line`, `anchor`, and `review_comment` fields `format_findings`
-    sets upstream. Findings are truncated least-severe-first to fit GitHub's comment
-    size limit (`MAX_COMMENT_CHARS`); when the omitted count is non-zero, a note says
-    so. Returns a self-contained GitHub-flavored Markdown block: a `<details>`
-    disclosure wrapping one fenced ```markdown code block, ready to post as-is.
+    Returns the text and the findings it covers. Anything that does not fit is dropped
+    least-severe-first: GitHub rejects an over-long body outright, so losing a nit beats
+    losing the whole comment. If even the single most severe finding's section does not
+    fit, it is dropped too — the returned text never exceeds `budget`.
     """
-    # Measure the wrapper against the worst case — every finding kept (the longest
-    # possible severity breakdown and finding count) and the omission note present —
-    # so the reserved budget can only overestimate, never underestimate, what the
-    # wrapper actually costs once `_render_findings` returns its real body.
-    worst_case_wrapper = _wrap_in_details(
-        _build_header("", len(findings), len(findings), repo, pr_number),
-        len(findings),
-        findings,
+    by_severity = sorted(findings, key=_rank)
+    sections = _render_sections(by_severity)
+    while len(sections) > budget and by_severity:
+        by_severity.pop()
+        sections = _render_sections(by_severity)
+    return sections, by_severity
+
+
+def _render_sections(findings: list[Finding]) -> str:
+    """Render one `### path` section per file, each listing that file's findings."""
+    return "\n\n".join(
+        "\n".join([f"### `{path}`", "", *[_render_finding(f) for f in group]])
+        for path, group in _group_by_path(findings).items()
     )
-    budget = max(MAX_COMMENT_CHARS - len(worst_case_wrapper), 0)
-    body, kept = _render_findings(findings, budget)
-    omitted = len(findings) - len(kept)
-    total = len(kept)
-    return _wrap_in_details(_build_header(body, total, omitted, repo, pr_number), total, kept)
+
+
+def _group_by_path(findings: list[Finding]) -> dict[str, list[Finding]]:
+    """Group findings under their file, files alphabetical and findings by line.
+
+    Grouping by file keeps every finding for a file adjacent, so an agent acting on
+    the prompt opens each file once instead of revisiting it per finding.
+    """
+    grouped: dict[str, list[Finding]] = {}
+    for finding in sorted(findings, key=lambda f: (f.get("path", ""), f.get("line", 0))):
+        grouped.setdefault(finding.get("path", "unknown"), []).append(finding)
+    return grouped
+
+
+def _render_finding(finding: Finding) -> str:
+    """One findings-list entry: where it is, what the code says, what is wrong with it."""
+    comment = " ".join((finding.get("review_comment") or "").split())
+    lines = [f"- **Line {finding.get('line', '?')}** — {_label(finding)}"]
+    anchor = finding.get("anchor")
+    if anchor:
+        lines.append(f"  - Code: {_inline_code(anchor)}")
+    lines.append(f"  - Issue: {comment}")
+    return "\n".join(lines)
+
+
+def _label(finding: Finding) -> str:
+    """`⛔ blocker · Correctness · C3` — severity, the agent that filed it, its rule."""
+    severity = finding.get("severity", "warning")
+    emoji = SEVERITY_EMOJI.get(severity, "💡")
+    rule_id = finding.get("rule_id", "")
+    label_parts = [finding.get("agent"), rule_id]
+    label_parts = [part for part in label_parts if part and part != _BEYOND_RULE_ID]
+    parts = [f"{emoji} {severity}", *label_parts]
+    return FINDING_LABEL_SEPARATOR.join(parts)
+
+
+def _rank(finding: Finding) -> int:
+    return severity_rank(finding.get("severity", "warning"))
+
+
+def _inline_code(text: str) -> str:
+    """Wrap `text` as inline code, padding when it would otherwise collide with the fence.
+
+    One backtick unless the text itself contains a run: three would read as the start of
+    a fenced block rather than an inline span.
+    """
+    fence = _fence_for(text, minimum=1)
+    pad = " " if text.startswith("`") or text.endswith("`") else ""
+    return f"{fence}{pad}{text}{pad}{fence}"
+
+
+def _fence_for(text: str, minimum: int = 3) -> str:
+    """Shortest backtick run that can delimit `text` without being closed early by it."""
+    longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
+    return "`" * max(minimum, longest + 1)
