@@ -12,6 +12,7 @@ run's own summary comment.
 """
 
 import re
+from typing import Callable
 
 from config import SEVERITY_EMOJI, SEVERITY_ORDER, FINDING_LABEL_SEPARATOR, has_real_rule_id
 from diff_processing.comment_filters import severity_rank
@@ -81,10 +82,10 @@ def _wrap_in_details(header: str, total: int, kept: list[Finding]) -> str:
 def _severity_breakdown(findings: list[Finding]) -> str:
     """`2 blocker, 5 warning` — omits severities with no findings."""
     counts = [
-        (severity, sum(1 for f in findings if f.get("severity") == severity))
-        for severity in SEVERITY_ORDER
+        (label, sum(1 for f in findings if f.get("severity") == label))
+        for label in SEVERITY_ORDER
     ]
-    return ", ".join(f"{count} {severity}" for severity, count in counts if count)
+    return ", ".join(f"{count} {label}" for label, count in counts if count)
 
 
 def _build_header(body: str, total: int, omitted: int, repo: str, pr_number: str) -> str:
@@ -116,7 +117,7 @@ def _render_findings(findings: list[Finding], budget: int) -> tuple[str, list[Fi
     return _truncate(sorted(findings, key=_rank), budget, _render_sections)
 
 
-def _truncate(items: list[Finding], budget: int, render) -> tuple[str, list[Finding]]:
+def _truncate(items: list[Finding], budget: int, render: Callable[[list[Finding]], str]) -> tuple[str, list[Finding]]:
     """Drop items off the end of `items` until `render(items)` fits within `budget`.
 
     Pure policy, no Markdown knowledge: `render` is a callback so this can be tested

@@ -82,6 +82,8 @@ RPM_LIMITS = dict(_MODELS)
 # GEMINI_MODEL / NVIDIA_MODEL fallback (documented in .env.example).
 _MODEL_OVERRIDE_ENV_VARS = ("AI_MODEL", f"{AI_PROVIDER.upper()}_MODEL")
 
+if not MODEL_HIERARCHY:
+    raise RuntimeError(f"No models configured for provider {AI_PROVIDER!r}; check model_catalog.models_for.")
 DEFAULT_MODEL = resolve_default_model(MODEL_HIERARCHY, _MODEL_OVERRIDE_ENV_VARS)
 
 # --- Request timeouts ---

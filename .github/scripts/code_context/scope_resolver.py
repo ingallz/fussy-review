@@ -130,10 +130,10 @@ class _ScopeContext:
     in place, since it collects results rather than describing "where we are".
     """
     scope_stack: list[str]
-    scope_node: object | None
+    scope_node: "Node | None"
     found_scopes: set
 
-    def entering(self, label: str, node) -> "_ScopeContext":
+    def entering(self, label: str, node: "Node") -> "_ScopeContext":
         return _ScopeContext(self.scope_stack + [label], node, self.found_scopes)
 
 

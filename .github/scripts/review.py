@@ -29,7 +29,6 @@ from diff_processing.comment_filters import (
 from services.ai_service import generate_review, is_transient_error
 from services.providers import get_provider
 from code_context.reference_context import build_reference_context
-from reporting import build_fix_prompt
 
 PROVIDER = get_provider()
 
@@ -242,6 +241,7 @@ def post_summary_comment(findings: list[Finding]) -> None:
     """
     if not findings:
         return
+    from reporting import build_fix_prompt
     print(f"\n  Posting fix-it prompt summarising {len(findings)} finding(s)…")
     try:
         gh_post_issue_comment(REPO, PR_NUMBER, GITHUB_TOKEN, build_fix_prompt(findings, REPO, PR_NUMBER))

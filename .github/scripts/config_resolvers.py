@@ -45,7 +45,7 @@ def resolve_github_api_base(raw: str, default: str) -> str:
     is_https = parsed.scheme == "https"
     has_host = bool(parsed.netloc)
     has_userinfo = bool(parsed.username or parsed.password)
-    if not is_https or not has_host or has_userinfo:
+    if not (is_https and has_host and not has_userinfo):
         _log.warning(f"Invalid GITHUB_API_BASE {raw!r}; must be an https:// URL with a host and no userinfo. Falling back to {default!r}.")
         return default
     return value
@@ -70,7 +70,7 @@ def resolve_fuzzy_threshold(raw: str, default: float) -> float:
     except ValueError:
         _log.warning(f"Invalid float value for FUZZY_MATCH_THRESHOLD: {value!r}; using default {default}.")
         return default
-    if not _MIN_SIMILARITY <= parsed <= _MAX_SIMILARITY:
+    if not (_MIN_SIMILARITY <= parsed <= _MAX_SIMILARITY):
         _log.warning(f"FUZZY_MATCH_THRESHOLD {parsed} outside [{_MIN_SIMILARITY}, {_MAX_SIMILARITY}]; using default {default}.")
         return default
     return parsed

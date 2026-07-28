@@ -177,7 +177,10 @@ def map_comments_to_lines(
             if normalized:
                 line_map.setdefault(normalized, []).append((diff_file.path, line_number))
 
-    # Tracks used indices per normalized line string to avoid anchor collisions.
+    # The same normalized line can appear more than once in the diff (duplicated
+    # boilerplate, repeated calls); this tracks how many matches for it are already
+    # claimed so repeated findings advance to the next occurrence instead of all
+    # anchoring to the first one.
     used_indices: dict[str, int] = {}
 
     for review in ai_result.reviews:

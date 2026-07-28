@@ -37,12 +37,17 @@ def gh_post_json(url: str, body: dict, github_token: str, *, timeout: int = HTTP
     Shared by every endpoint that posts a JSON payload (reviews, issue comments) so
     they can't drift apart on headers or encoding; each caller still builds its own
     `body` shape and logs its own success message.
+
+    Always non-retrying (`max_retries=0`), explicitly, not by accident of
+    `gh_request`'s default: every caller here POSTs a non-idempotent request, so
+    retrying could duplicate the side effect.
     """
     gh_request(
         url,
         data=json.dumps(body).encode(),
         method="POST",
         headers=gh_headers("application/vnd.github+json", github_token, content_type="application/json"),
+        max_retries=0,
         timeout=timeout,
     )
 
