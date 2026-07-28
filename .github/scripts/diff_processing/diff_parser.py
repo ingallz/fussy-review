@@ -195,6 +195,7 @@ def map_comments_to_lines(
             "severity": review.severity,
             "rule_id": review.rule_id,
             "review_comment": review.review_comment,
+            "anchor": normalized,
         })
 
     return comments

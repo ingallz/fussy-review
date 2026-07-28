@@ -62,6 +62,30 @@ def gh_get_diff(repo: str, pr_number: str, github_token: str) -> str:
     }, max_retries=GET_MAX_RETRIES).decode()
 
 
+def gh_list_review_comments(repo: str, pr_number: str, github_token: str) -> list[dict]:
+    """Fetch every existing inline review comment on the PR, across all prior runs.
+
+    Paginated at 100/page since a long-lived PR can accumulate comments past the
+    API's default page size; GET requests are safe to retry on transient failures.
+    """
+    comments = []
+    page = 1
+    while True:
+        url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}/comments?per_page=100&page={page}"
+        page_comments = json.loads(_gh_request(url, headers={
+            "Authorization": f"Bearer {github_token}",
+            "Accept": "application/vnd.github+json",
+            "X-GitHub-Api-Version": "2022-11-28",
+        }, max_retries=GET_MAX_RETRIES).decode())
+        if not page_comments:
+            break
+        comments.extend(page_comments)
+        if len(page_comments) < 100:
+            break
+        page += 1
+    return comments
+
+
 def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[dict]) -> None:
     """Post inline review comments using the Pull Request Review API."""
     if not comments:

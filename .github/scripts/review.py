@@ -15,9 +15,12 @@ from config import (
     MAX_CONCURRENT_AGENTS, MAX_COMMENTS_PER_AGENT, MIN_SEVERITY,
     COMMON_PROMPT_FILE, SEVERITY_EMOJI,
 )
-from services.github_service import gh_get_diff, gh_post_review
+from services.github_service import gh_get_diff, gh_post_review, gh_list_review_comments
 from diff_processing.diff_parser import parse_diff, map_comments_to_lines, split_diff_into_chunks
-from diff_processing.comment_filters import filter_by_min_severity, apply_noise_budget, merge_duplicate_lines
+from diff_processing.comment_filters import (
+    filter_by_min_severity, apply_noise_budget, merge_duplicate_lines,
+    compute_fingerprint, index_existing_comments, drop_already_posted,
+)
 from services.ai_service import gemini
 from code_context.reference_context import build_reference_context
 
@@ -29,6 +32,8 @@ class ReviewContext:
     total_agents: int
     diff_files: list
     user_msg: str
+    existing_fps: set
+    existing_texts: dict
 
 
 @lru_cache(maxsize=None)
@@ -73,14 +78,21 @@ def run_agent(i, slug, label, ctx: ReviewContext) -> list[dict] | None:
     dropped = len(anchored) - len(kept)
     if dropped:
         print(f"    Dropped {dropped} finding(s) below '{MIN_SEVERITY}' or over the noise budget.")
-    if not kept:
-        print(f"    ✅ No issues reported by {agent_display} agent.")
 
     for comment in kept:
+        comment["fp"] = compute_fingerprint(comment["path"], comment["anchor"], label)
+    fresh = drop_already_posted(kept, ctx.existing_fps, ctx.existing_texts)
+    repeated = len(kept) - len(fresh)
+    if repeated:
+        print(f"    Skipped {repeated} finding(s) already posted in a previous run.")
+    if not fresh:
+        print(f"    ✅ No new issues reported by {agent_display} agent.")
+
+    for comment in fresh:
         comment["body"] = format_comment_body(
             comment["severity"], comment["rule_id"], comment["review_comment"], label
         )
-    return kept
+    return fresh
 
 
 def validate_required_env():
@@ -92,7 +104,7 @@ def validate_required_env():
         sys.exit(1)
 
 
-def process_chunk(chunk, chunk_idx, num_chunks, total_agents) -> int:
+def process_chunk(chunk, chunk_idx, num_chunks, total_agents, existing_fps, existing_texts) -> int:
     if num_chunks > 1:
         print(f"\n==================================================")
         print(f"📦 [Chunk {chunk_idx}/{num_chunks}] Size: {len(chunk):,} chars")
@@ -105,7 +117,7 @@ def process_chunk(chunk, chunk_idx, num_chunks, total_agents) -> int:
     if reference:
         print(f"  Added {len(reference):,} chars of enclosing-scope reference context.")
     user_msg = f"{reference}## DIFF TO REVIEW\n\n```diff\n{chunk}\n```"
-    ctx = ReviewContext(chunk_idx, num_chunks, total_agents, diff_files, user_msg)
+    ctx = ReviewContext(chunk_idx, num_chunks, total_agents, diff_files, user_msg, existing_fps, existing_texts)
 
     failures = 0
     findings = []
@@ -158,6 +170,10 @@ def main():
     diff = gh_get_diff(REPO, PR_NUMBER, GITHUB_TOKEN)
     diff_len = len(diff)
 
+    existing_comments = gh_list_review_comments(REPO, PR_NUMBER, GITHUB_TOKEN)
+    existing_fps, existing_texts = index_existing_comments(existing_comments)
+    print(f"Found {len(existing_comments)} existing review comment(s) ({len(existing_fps)} fingerprinted) from previous runs.")
+
     chunks = split_diff_into_chunks(diff, MAX_DIFF_CHARS)
     num_chunks = len(chunks)
 
@@ -170,7 +186,7 @@ def main():
 
     total_failures = 0
     for chunk_idx, chunk in enumerate(chunks, 1):
-        total_failures += process_chunk(chunk, chunk_idx, num_chunks, total_agents)
+        total_failures += process_chunk(chunk, chunk_idx, num_chunks, total_agents, existing_fps, existing_texts)
 
     if total_failures:
         print(f"\n❌ {total_failures} agent run(s) failed. See warnings above.", file=sys.stderr)
