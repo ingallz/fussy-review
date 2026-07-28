@@ -14,7 +14,7 @@ from config import (
     PR_NUMBER, REPO, GITHUB_TOKEN, MAX_DIFF_CHARS, AGENTS, PROMPTS_DIR,
     MAX_CONCURRENT_AGENTS, MAX_COMMENTS_PER_AGENT, MIN_SEVERITY,
     COMMON_PROMPT_FILE, SEVERITY_EMOJI, FINDING_LABEL_SEPARATOR, DEFAULT_MODEL,
-    SUMMARIZE_COMMENT,
+    POST_FIX_PROMPT,
 )
 from services.github_service import (
     gh_get_diff, gh_post_review, gh_list_review_comments,
@@ -106,7 +106,7 @@ def main():
 
     total_failures += post_findings(all_findings, total_quota_exhausted)
 
-    if SUMMARIZE_COMMENT:
+    if POST_FIX_PROMPT:
         post_summary_comment(all_findings)
 
     if total_failures:

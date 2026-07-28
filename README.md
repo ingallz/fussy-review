@@ -59,7 +59,7 @@ Drop it into any repository's workflow and every PR gets an instant, structured 
 - 💬 **Direct Line-by-Line Inline Comments**:
   - Posts inline review comments directly onto specific code lines in the GitHub PR **Files changed** tab.
 
-- 🤖 **One-Paste Fix-It Prompt** (`summarize_comment: true`):
+- 🤖 **One-Paste Fix-It Prompt** (`post_fix_prompt: true`):
   - Adds a final comment on the PR conversation that folds the whole review into **a single ready-to-paste prompt** for an AI coding agent (Claude Code, Cursor, Copilot…) — instructions, every finding, its severity, the file, the line, and the exact offending code.
   - Sits in a collapsed `<details>` block inside a fenced code block, so it never buries the conversation and GitHub renders a one-click copy button on it.
   - No more opening **Files changed** and transcribing each inline comment by hand: copy once, paste, and the agent has the full work list with locations.
@@ -121,7 +121,7 @@ jobs:
             correctness: true
             readability: false
           min_severity: warning
-          summarize_comment: true
+          post_fix_prompt: true
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
 ```
@@ -160,7 +160,7 @@ NVIDIA Build's free tier allows roughly **40 requests per minute** account-wide,
 | `max_comments_per_agent` | No | `10` | Hard cap on findings kept per agent per diff chunk, most severe first. |
 | `max_context_chars` | No | `60000` | Budget for the read-only reference context (full source of every scope the diff touches). Set to `0` to disable it. |
 | `max_scope_lines` | No | `150` | A function or class longer than this contributes its name to the reference context but not its body. |
-| `summarize_comment` | No | `false` | Post one extra comment on the PR conversation holding every finding of the run as a single ready-to-paste prompt for an AI coding agent. Covers the findings that run posted — repeats already reported by an earlier run stay in that run's own summary comment. |
+| `post_fix_prompt` | No | `false` | Post one extra comment on the PR conversation holding every finding of the run as a single ready-to-paste prompt for an AI coding agent. Covers the findings that run posted — repeats already reported by an earlier run stay in that run's own summary comment. |
 
 Additional knobs are read straight from the environment (`env:`) and rarely need changing:
 

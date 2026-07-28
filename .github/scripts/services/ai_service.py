@@ -52,7 +52,7 @@ def generate_review(
     model available.
     """
     prefix = f"[{agent_name}] " if agent_name else ""
-    # ponytail: reset to initial default model for each agent/rule run
+    # Local to this call, not module state: reset to the default model for each agent/rule run.
     current_model = DEFAULT_MODEL
     attempt_count = 0
     failures_on_current = 0
@@ -132,7 +132,8 @@ def get_rate_limit_delay(model: str) -> float:
     return 60.0 / rpm
 
 
-# ponytail: returns next fallback model without mutating persistent model state across agent runs
+# Pure lookup: takes the current model as a parameter and returns the next one, so
+# callers control their own model state instead of this function tracking it globally.
 def get_next_deranked_model(current_model: str) -> str | None:
     if current_model in MODEL_HIERARCHY:
         idx = MODEL_HIERARCHY.index(current_model)

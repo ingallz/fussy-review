@@ -31,7 +31,7 @@ inputs:
     description: "A function or class longer than this contributes its name to the reference context but not its body."
     required: false
     default: "150"
-  summarize_comment:
+  post_fix_prompt:
     description: "Post one extra PR comment holding every finding of the run as a single ready-to-paste prompt for an AI coding agent."
     required: false
     default: "false"
@@ -69,5 +69,5 @@ runs:
         MAX_COMMENTS_PER_AGENT: ${{ inputs.max_comments_per_agent }}
         MAX_CONTEXT_CHARS: ${{ inputs.max_context_chars }}
         MAX_SCOPE_LINES: ${{ inputs.max_scope_lines }}
-        SUMMARIZE_COMMENT: ${{ inputs.summarize_comment }}
+        POST_FIX_PROMPT: ${{ inputs.post_fix_prompt }}
       run: python ${{ github.action_path }}/.github/scripts/review.py

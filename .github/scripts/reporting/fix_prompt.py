@@ -2,7 +2,7 @@
 
 Inline review comments are convenient to read but tedious to act on: handing them
 to an assistant means opening the **Files changed** tab and transcribing each one
-by hand. When `SUMMARIZE_COMMENT` is enabled, `review.py` posts this block as a
+by hand. When `POST_FIX_PROMPT` is enabled, `review.py` posts this block as a
 single PR conversation comment so the entire review — instructions, every finding,
 and its location — can be copied in one go.
 

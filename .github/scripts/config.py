@@ -119,4 +119,4 @@ MIN_SEVERITY = resolve_min_severity(os.environ.get("MIN_SEVERITY", ""), SEVERITY
 
 # Post one extra PR conversation comment holding every finding of the run rendered as a
 # single ready-to-paste prompt for an AI coding agent (see `reporting.fix_prompt`).
-SUMMARIZE_COMMENT = bool_env("SUMMARIZE_COMMENT", False)
+POST_FIX_PROMPT = bool_env("POST_FIX_PROMPT", False)

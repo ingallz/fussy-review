@@ -1,8 +1,10 @@
-import sys
+import logging
 import ssl
 import time
 import urllib.request
 import urllib.error
+
+_log = logging.getLogger(__name__)
 
 HTTP_TIMEOUT_SECONDS = 120
 RETRY_BACKOFF_BASE_SECONDS = 2.0
@@ -51,7 +53,10 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
         except urllib.error.HTTPError as exc:
             if attempt < max_retries and exc.code in RETRYABLE_STATUS_CODES:
                 wait = RETRY_BACKOFF_BASE_SECONDS * (2 ** attempt)
-                print(f"  ⚠️  GitHub API returned {exc.code}, retrying in {wait:.1f}s... (attempt {attempt + 1}/{max_retries})", file=sys.stderr)
+                _log.warning(
+                    f"{method} {url} returned {exc.code}, retrying in {wait:.1f}s... "
+                    f"(attempt {attempt + 1}/{max_retries})"
+                )
                 time.sleep(wait)
                 attempt += 1
                 continue
@@ -59,7 +64,10 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
         except urllib.error.URLError as exc:
             if attempt < max_retries:
                 wait = RETRY_BACKOFF_BASE_SECONDS * (2 ** attempt)
-                print(f"  ⚠️  GitHub API request failed ({exc.reason}), retrying in {wait:.1f}s... (attempt {attempt + 1}/{max_retries})", file=sys.stderr)
+                _log.warning(
+                    f"{method} {url} failed ({exc.reason}), retrying in {wait:.1f}s... "
+                    f"(attempt {attempt + 1}/{max_retries})"
+                )
                 time.sleep(wait)
                 attempt += 1
                 continue
