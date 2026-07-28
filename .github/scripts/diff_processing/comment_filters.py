@@ -21,6 +21,12 @@ _log = logging.getLogger(__name__)
 _UNKNOWN_SEVERITY_RANK = len(SEVERITY_ORDER)
 
 _FINGERPRINT_MARKER = "fussy-review"
+# The identity `github.token` posts comments under (see action.yml). Existing
+# comments are trusted only when authored by this login: anyone who can comment
+# on the PR can otherwise compute a finding's fingerprint from the public diff
+# (see `compute_fingerprint`) and post a forged `<!-- fussy-review fps=... -->`
+# marker to make a real future finding silently disappear.
+_BOT_LOGIN = "github-actions[bot]"
 # Anchored to the absolute end of the body (`\Z`, not `$`, which would also match
 # just before a trailing newline): `merge_duplicate_lines` always appends this
 # trailer last, so nothing legitimate ever follows it. An AI review_comment can
@@ -159,10 +165,14 @@ def index_existing_comments(existing: list[dict]) -> ExistingComments:
 
     Splits each rendered comment (which may hold several merged findings, see
     `merge_duplicate_lines`) back into fingerprints and per-finding text via `_SEGMENT_RE`.
+    Comments not authored by `_BOT_LOGIN` are ignored entirely, since anyone who can
+    comment on the PR could otherwise plant a fingerprint or fake finding text.
     """
     fingerprints: set[str] = set()
     texts_by_path: dict[str, list[str]] = {}
     for comment in existing:
+        if (comment.get("user") or {}).get("login") != _BOT_LOGIN:
+            continue
         body = comment.get("body", "")
         path = comment.get("path", "")
         match = _FINGERPRINT_RE.search(body)
