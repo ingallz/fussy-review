@@ -17,8 +17,9 @@ from config import (
     SUMMARIZE_COMMENT,
 )
 from services.github_service import (
-    gh_get_diff, gh_post_review, gh_list_review_comments, gh_post_issue_comment,
+    gh_get_diff, gh_post_review, gh_list_review_comments,
 )
+from services.conversation_service import gh_post_issue_comment
 from diff_processing.diff_parser import (
     DiffFile, Finding, parse_diff, map_comments_to_lines, split_diff_into_chunks,
 )

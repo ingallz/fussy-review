@@ -17,11 +17,8 @@ from config import SEVERITY_EMOJI, SEVERITY_ORDER, FINDING_LABEL_SEPARATOR
 from diff_processing.comment_filters import severity_rank
 from diff_processing.diff_parser import Finding
 
-# GitHub rejects an issue comment body over 65,536 characters. The reserve covers
-# everything wrapped around the findings list: the disclosure block, the task
-# header, the requirements, the fences, and the truncation note itself.
+# GitHub rejects an issue comment body over 65,536 characters.
 MAX_COMMENT_CHARS = 65_000
-_WRAPPER_RESERVE = 2_000
 
 # `rule_id` carries this when a model reports something no listed rule covers, in
 # which case there is no rule to name in the finding's header.
@@ -70,8 +67,9 @@ def _label(finding: Finding) -> str:
     severity = finding.get("severity", "warning")
     emoji = SEVERITY_EMOJI.get(severity, "💡")
     rule_id = finding.get("rule_id", "")
-    parts = [f"{emoji} {severity}"]
-    parts += [part for part in (finding.get("agent"), rule_id) if part and part != _BEYOND_RULE_ID]
+    label_parts = [finding.get("agent"), rule_id]
+    label_parts = [part for part in label_parts if part and part != _BEYOND_RULE_ID]
+    parts = [f"{emoji} {severity}", *label_parts]
     return FINDING_LABEL_SEPARATOR.join(parts)
 
 
@@ -111,14 +109,15 @@ def _render_findings(findings: list[Finding], budget: int) -> tuple[str, list[Fi
 
     Returns the text and the findings it covers. Anything that does not fit is dropped
     least-severe-first: GitHub rejects an over-long body outright, so losing a nit beats
-    losing the whole comment.
+    losing the whole comment. If even the single most severe finding's section does not
+    fit, it is dropped too — the returned text never exceeds `budget`.
     """
-    kept = sorted(findings, key=_rank)
-    while True:
-        sections = _render_sections(kept)
-        if len(sections) <= budget or len(kept) <= 1:
-            return sections, kept
-        kept.pop()  # least severe, since `kept` is severity-ordered
+    by_severity = sorted(findings, key=_rank)
+    sections = _render_sections(by_severity)
+    while len(sections) > budget and by_severity:
+        by_severity.pop()
+        sections = _render_sections(by_severity)
+    return sections, by_severity
 
 
 def _severity_breakdown(findings: list[Finding]) -> str:
@@ -130,15 +129,8 @@ def _severity_breakdown(findings: list[Finding]) -> str:
     return ", ".join(f"{count} {severity}" for severity, count in counts if count)
 
 
-def build_fix_prompt(findings: list[Finding], repo: str, pr_number: str) -> str:
-    """Build the summary comment: a collapsed disclosure holding one fenced prompt.
-
-    The prompt is fenced so GitHub renders a copy button on it, and collapsed so a
-    long review does not bury the PR conversation.
-    """
-    body, kept = _render_findings(findings, MAX_COMMENT_CHARS - _WRAPPER_RESERVE)
-    omitted = len(findings) - len(kept)
-    total = len(kept)
+def _build_header(body: str, total: int, omitted: int, repo: str, pr_number: str) -> str:
+    """The task description, requirements, and findings body — the text inside the fence."""
     header = "\n\n".join([
         f"Fix the {total} code review finding(s) below in the repository `{repo}` "
         f"(pull request #{pr_number}), reported by an automated multi-agent review of the PR diff.",
@@ -152,6 +144,11 @@ def build_fix_prompt(findings: list[Finding], repo: str, pr_number: str) -> str:
             f"\n\n_({omitted} lower-severity finding(s) omitted to stay within GitHub's "
             "comment size limit — see the inline comments on the **Files changed** tab.)_"
         )
+    return header
+
+
+def _wrap_in_details(header: str, total: int, kept: list[Finding]) -> str:
+    """Collapse `header` behind a `<details>` disclosure, fenced so GitHub adds a copy button."""
     fence = _fence_for(header)
     return "\n".join([
         f"<details><summary>🤖 <b>Fix-it prompt</b> — copy this to your AI coding agent "
@@ -163,3 +160,29 @@ def build_fix_prompt(findings: list[Finding], repo: str, pr_number: str) -> str:
         "",
         "</details>",
     ])
+
+
+def build_fix_prompt(findings: list[Finding], repo: str, pr_number: str) -> str:
+    """Build the summary comment: a collapsed disclosure holding one fenced prompt.
+
+    `findings` must already be render-ready — each carrying the `agent`, `severity`,
+    `rule_id`, `path`, `line`, `anchor`, and `review_comment` fields `format_findings`
+    sets upstream. Findings are truncated least-severe-first to fit GitHub's comment
+    size limit (`MAX_COMMENT_CHARS`); when the omitted count is non-zero, a note says
+    so. Returns a self-contained GitHub-flavored Markdown block: a `<details>`
+    disclosure wrapping one fenced ```markdown code block, ready to post as-is.
+    """
+    # Measure the wrapper against the worst case — every finding kept (the longest
+    # possible severity breakdown and finding count) and the omission note present —
+    # so the reserved budget can only overestimate, never underestimate, what the
+    # wrapper actually costs once `_render_findings` returns its real body.
+    worst_case_wrapper = _wrap_in_details(
+        _build_header("", len(findings), len(findings), repo, pr_number),
+        len(findings),
+        findings,
+    )
+    budget = max(MAX_COMMENT_CHARS - len(worst_case_wrapper), 0)
+    body, kept = _render_findings(findings, budget)
+    omitted = len(findings) - len(kept)
+    total = len(kept)
+    return _wrap_in_details(_build_header(body, total, omitted, repo, pr_number), total, kept)

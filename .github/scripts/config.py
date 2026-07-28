@@ -71,6 +71,9 @@ NVIDIA_MAX_TOKENS = _int_env("NVIDIA_MAX_TOKENS", 16384)
 GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")
 REPO           = os.environ.get("GITHUB_REPOSITORY", "")
 PR_NUMBER      = os.environ.get("PR_NUMBER", "")
+# Points at github.com by default; override for a GitHub Enterprise Server instance
+# (e.g. https://github.example.com/api/v3).
+GITHUB_API_BASE = os.environ.get("GITHUB_API_BASE", "").strip() or "https://api.github.com"
 MAX_DIFF_CHARS = _int_env("MAX_DIFF_CHARS", 35000)
 MAX_CONCURRENT_AGENTS = _int_env("MAX_CONCURRENT_AGENTS", 3)
 # Noise budget: hard cap on findings kept per agent per chunk, mirroring the cap
