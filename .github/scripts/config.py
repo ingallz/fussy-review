@@ -1,19 +1,32 @@
 import logging
 import os
 from pathlib import Path
+from typing import Callable, TypeVar
 
 _log = logging.getLogger(__name__)
 
-def _int_env(name: str, default: int) -> int:
-    """Read an int env var, falling back to the default when unset or malformed."""
+_T = TypeVar("_T")
+
+
+def _typed_env(name: str, default: _T, cast: Callable[[str], _T]) -> _T:
+    """Read an env var through `cast`, falling back to `default` when unset or malformed."""
     raw = os.environ.get(name, "").strip()
     if not raw:
         return default
     try:
-        return int(raw)
+        return cast(raw)
     except ValueError:
-        _log.warning(f"Invalid integer value for {name}: {raw!r}; using default {default}.")
+        cast_name = getattr(cast, "__name__", "value")
+        _log.warning(f"Invalid {cast_name} value for {name}: {raw!r}; using default {default}.")
         return default
+
+
+def _int_env(name: str, default: int) -> int:
+    return _typed_env(name, default, int)
+
+
+def _float_env(name: str, default: float) -> float:
+    return _typed_env(name, default, float)
 
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
@@ -30,6 +43,20 @@ MAX_COMMENTS_PER_AGENT = _int_env("MAX_COMMENTS_PER_AGENT", 10)
 # the body of any single oversized function; MAX_CONTEXT_CHARS caps the block overall.
 MAX_CONTEXT_CHARS = _int_env("MAX_CONTEXT_CHARS", 60000)
 MAX_SCOPE_LINES = _int_env("MAX_SCOPE_LINES", 150)
+def _resolve_fuzzy_threshold(default: float = 0.75) -> float:
+    """Text similarity above which two findings are treated as the same underlying
+    issue even when nothing else matches (see `comment_filters.is_already_posted`).
+    Must be in [0.0, 1.0]: above 1 no findings would ever match as duplicates,
+    below 0 every finding would.
+    """
+    value = _float_env("FUZZY_MATCH_THRESHOLD", default)
+    if not 0.0 <= value <= 1.0:
+        _log.warning(f"FUZZY_MATCH_THRESHOLD {value} outside [0.0, 1.0]; using default {default}.")
+        return default
+    return value
+
+
+FUZZY_MATCH_THRESHOLD = _resolve_fuzzy_threshold()
 PROMPTS_DIR    = Path(__file__).parent.parent / "prompts"
 # Appended to every agent prompt: shared context limits, evidence bar, output contract.
 COMMON_PROMPT_FILE = "_common.md"
@@ -46,7 +73,7 @@ _KNOWN_AGENT_SLUGS = {slug for slug, _ in _ALL_AGENTS}
 _FALSE_VALUES = {"false", "no", "0", "off"}
 
 
-def _parse_agents_config(config_content: str) -> dict:
+def _parse_agents_config(config_content: str) -> dict[str, bool]:
     """Parse the AGENTS_CONFIG env var into a {slug: enabled} dict.
 
     Expected format is one `slug: value` pair per line. Blank lines and
@@ -56,7 +83,7 @@ def _parse_agents_config(config_content: str) -> dict:
     stripping and lowercasing, it is one of `_FALSE_VALUES` — anything else
     is treated as truthy (agent enabled).
     """
-    config = {}
+    config: dict[str, bool] = {}
     for line in config_content.splitlines():
         line = line.split("#", 1)[0].strip()
         if not line or ":" not in line:
@@ -98,6 +125,11 @@ TRANSIENT_ERROR_KEYWORDS = (
 SEVERITY_ORDER = ("blocker", "warning", "nit")
 
 SEVERITY_EMOJI = {"blocker": "⛔", "warning": "⚠️", "nit": "💡"}
+
+# Separates the agent label, rule id, and severity inside a rendered finding's
+# header (see `review.format_comment_body`). Shared with `comment_filters` so the
+# regex that parses a rendered header back apart stays in sync with the template.
+FINDING_LABEL_SEPARATOR = " · "
 
 
 def _resolve_min_severity(raw: str) -> str:
