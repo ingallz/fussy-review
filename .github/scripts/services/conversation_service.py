@@ -1,8 +1,8 @@
-import json
 import logging
 
 from config import GITHUB_API_BASE
-from services.http_client import gh_headers, gh_request
+from services.github_service import _validate_repo_and_pr
+from services.http_client import gh_post_json
 
 _log = logging.getLogger(__name__)
 
@@ -19,12 +19,11 @@ def gh_post_issue_comment(repo: str, pr_number: str, github_token: str, body: st
     this comment belongs to no line of the diff, so it has to land in the Conversation
     tab where it stays readable and copyable regardless of which files are expanded.
     """
+    _validate_repo_and_pr(repo, pr_number)
     url = f"{GITHUB_API_BASE}/repos/{repo}/issues/{pr_number}/comments"
-    gh_request(
-        url,
-        data=json.dumps({"body": body}).encode(),
-        method="POST",
-        headers=gh_headers("application/vnd.github+json", github_token, content_type="application/json"),
-        timeout=_ISSUE_COMMENT_TIMEOUT_SECONDS,
-    )
+    try:
+        gh_post_json(url, {"body": body}, github_token, timeout=_ISSUE_COMMENT_TIMEOUT_SECONDS)
+    except Exception:
+        _log.error(f"Failed to post summary comment to {url}.")
+        raise
     _log.info(f"Posted summary comment ({len(body):,} chars).")

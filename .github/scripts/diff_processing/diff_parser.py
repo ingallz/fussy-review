@@ -89,7 +89,6 @@ class DiffFile:
         return lines
 
 
-# ponytail: splits unified diff into chunks by file boundaries (diff --git)
 def split_diff_into_chunks(diff_text: str, max_chars: int) -> list[str]:
     if max_chars <= 0 or len(diff_text) <= max_chars:
         return [diff_text]
@@ -178,7 +177,7 @@ def map_comments_to_lines(
             if normalized:
                 line_map.setdefault(normalized, []).append((diff_file.path, line_number))
 
-    # ponytail: track used indices per normalized line string to avoid anchor collisions
+    # Tracks used indices per normalized line string to avoid anchor collisions.
     used_indices: dict[str, int] = {}
 
     for review in ai_result.reviews:
@@ -212,27 +211,32 @@ def _normalize_code(text: str) -> str:
     return re.sub(r"\s+", " ", text.strip())
 
 
-def _normalize_reported_line(reported: str) -> str | None:
-    """Normalize a model-reported line for lookup, or None if it is not commentable.
+def _is_commentable(reported: str) -> bool:
+    """Whether a reported line could anchor to an added line at all.
+
+    Checked against the raw, unstripped string: bare source lines legitimately start
+    with `-` after their own indentation (YAML list items, `--flag`, negative numbers),
+    so stripping before this check would misclassify them as removed.
+    """
+    return bool(reported) and not reported.startswith("-")
+
+
+def _strip_added_marker(reported: str) -> str:
+    """Strip a leading `+` diff marker, tolerating stray whitespace before it.
 
     The contract asks for the diff line verbatim including its leading `+`, but a
     model that has just read the same code in the reference context often quotes the
-    bare source line instead. Both forms are accepted; a line explicitly marked as
-    removed is not, since deleted code cannot carry a comment.
+    bare source line instead — both forms are accepted. Only `+` gets the leniency of
+    stripping surrounding whitespace first; see `_is_commentable` for why `-` doesn't.
     """
-    if not reported:
-        return None
-    if reported.startswith("-"):
-        return None
     if reported.startswith("+"):
-        reported = reported[1:]
-    else:
-        # A model occasionally prepends stray whitespace before the `+` marker.
-        # Only `+` gets this leniency: bare source lines legitimately start with
-        # `-` after their own indentation (YAML list items, `--flag`, negative
-        # numbers), so stripping before checking for `-` would misclassify them
-        # as removed, as it did before this fix.
-        stripped = reported.strip()
-        if stripped.startswith("+"):
-            reported = stripped[1:]
-    return _normalize_code(reported) or None
+        return reported[1:]
+    stripped = reported.strip()
+    return stripped[1:] if stripped.startswith("+") else reported
+
+
+def _normalize_reported_line(reported: str) -> str | None:
+    """Normalize a model-reported line for lookup, or None if it is not commentable."""
+    if not _is_commentable(reported):
+        return None
+    return _normalize_code(_strip_added_marker(reported)) or None

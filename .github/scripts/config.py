@@ -1,8 +1,9 @@
 """Every setting the review run reads from its environment, resolved once at import.
 
 Values only: the env-var parsing lives in `env_readers` and the per-setting validation
-in `config_resolvers`, which keeps this module a flat list of constants other modules
-can import without tracing any logic.
+in `config_resolvers`. This module's own job is wiring each setting to the resolver
+that validates it, so no constant's line hides more than one resolver call's worth
+of logic.
 """
 
 import os
@@ -46,7 +47,7 @@ MAX_COMMENTS_PER_AGENT = int_env("MAX_COMMENTS_PER_AGENT", 10)
 # the body of any single oversized function; MAX_CONTEXT_CHARS caps the block overall.
 MAX_CONTEXT_CHARS = int_env("MAX_CONTEXT_CHARS", 60000)
 MAX_SCOPE_LINES = int_env("MAX_SCOPE_LINES", 150)
-FUZZY_MATCH_THRESHOLD = resolve_fuzzy_threshold()
+FUZZY_MATCH_THRESHOLD = resolve_fuzzy_threshold(os.environ.get("FUZZY_MATCH_THRESHOLD", ""))
 
 # --- Prompts and agents ---
 PROMPTS_DIR    = Path(__file__).parent.parent / "prompts"
@@ -117,6 +118,17 @@ FINDING_LABEL_SEPARATOR = " · "
 
 MIN_SEVERITY = resolve_min_severity(os.environ.get("MIN_SEVERITY", ""), SEVERITY_ORDER)
 
+# `rule_id` carries this when a model reports something no listed rule covers, in
+# which case there is no rule to name in the finding's header. Shared by `review.py`
+# and `reporting.fix_prompt` so the "is this a real rule id?" check can't drift
+# between the two renderers.
+BEYOND_RULE_ID = "BEYOND"
+
+
+def has_real_rule_id(rule_id: str) -> bool:
+    return bool(rule_id) and rule_id != BEYOND_RULE_ID
+
 # Post one extra PR conversation comment holding every finding of the run rendered as a
 # single ready-to-paste prompt for an AI coding agent (see `reporting.fix_prompt`).
+# Default kept in sync with `.env.example`; update both if it changes.
 POST_FIX_PROMPT = bool_env("POST_FIX_PROMPT", False)

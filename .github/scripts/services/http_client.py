@@ -1,3 +1,4 @@
+import json
 import logging
 import ssl
 import time
@@ -30,6 +31,22 @@ def gh_headers(accept: str, github_token: str, *, content_type: str = None) -> d
     return headers
 
 
+def gh_post_json(url: str, body: dict, github_token: str, *, timeout: int = HTTP_TIMEOUT_SECONDS) -> None:
+    """POST a JSON `body` to a GitHub API `url` with the standard auth/content headers.
+
+    Shared by every endpoint that posts a JSON payload (reviews, issue comments) so
+    they can't drift apart on headers or encoding; each caller still builds its own
+    `body` shape and logs its own success message.
+    """
+    gh_request(
+        url,
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers=gh_headers("application/vnd.github+json", github_token, content_type="application/json"),
+        timeout=timeout,
+    )
+
+
 def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: dict, max_retries: int = 0, timeout: int = HTTP_TIMEOUT_SECONDS) -> bytes:
     """Build and send a GitHub API request, returning the raw response body.
 
@@ -39,6 +56,12 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
 
     `timeout` defaults to `HTTP_TIMEOUT_SECONDS` but callers for whom a stall is more
     costly (e.g. a best-effort call at the very end of the run) can pass a shorter one.
+
+    `headers` is required and expected to come from `gh_headers`. Raises
+    `urllib.error.HTTPError`/`URLError` unwrapped once `max_retries` is exhausted or
+    the failure isn't retryable; verifies the peer via `certifi`'s CA bundle when
+    that package is importable, falling back to the interpreter's default context
+    otherwise.
     """
     kwargs = {"timeout": timeout}
     if _ssl_context:
@@ -60,6 +83,7 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
                 time.sleep(wait)
                 attempt += 1
                 continue
+            _log.error(f"{method} {url} failed permanently with status {exc.code} after {attempt + 1} attempt(s).")
             raise
         except urllib.error.URLError as exc:
             if attempt < max_retries:
@@ -71,4 +95,5 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
                 time.sleep(wait)
                 attempt += 1
                 continue
+            _log.error(f"{method} {url} failed permanently ({exc.reason}) after {attempt + 1} attempt(s).")
             raise

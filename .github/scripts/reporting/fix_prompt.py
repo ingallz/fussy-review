@@ -13,16 +13,12 @@ run's own summary comment.
 
 import re
 
-from config import SEVERITY_EMOJI, SEVERITY_ORDER, FINDING_LABEL_SEPARATOR
+from config import SEVERITY_EMOJI, SEVERITY_ORDER, FINDING_LABEL_SEPARATOR, has_real_rule_id
 from diff_processing.comment_filters import severity_rank
 from diff_processing.diff_parser import Finding
 
 # GitHub rejects an issue comment body over 65,536 characters.
 MAX_COMMENT_CHARS = 65_000
-
-# `rule_id` carries this when a model reports something no listed rule covers, in
-# which case there is no rule to name in the finding's header.
-_BEYOND_RULE_ID = "BEYOND"
 
 _REQUIREMENTS = """\
 1. Fix every finding listed below — work through them all, skipping none.
@@ -117,12 +113,20 @@ def _render_findings(findings: list[Finding], budget: int) -> tuple[str, list[Fi
     losing the whole comment. If even the single most severe finding's section does not
     fit, it is dropped too — the returned text never exceeds `budget`.
     """
-    by_severity = sorted(findings, key=_rank)
-    sections = _render_sections(by_severity)
-    while len(sections) > budget and by_severity:
-        by_severity.pop()
-        sections = _render_sections(by_severity)
-    return sections, by_severity
+    return _truncate(sorted(findings, key=_rank), budget, _render_sections)
+
+
+def _truncate(items: list[Finding], budget: int, render) -> tuple[str, list[Finding]]:
+    """Drop items off the end of `items` until `render(items)` fits within `budget`.
+
+    Pure policy, no Markdown knowledge: `render` is a callback so this can be tested
+    with a stub renderer and a known budget without exercising the real templates.
+    """
+    rendered = render(items)
+    while len(rendered) > budget and items:
+        items = items[:-1]
+        rendered = render(items)
+    return rendered, items
 
 
 def _render_sections(findings: list[Finding]) -> str:
@@ -161,8 +165,8 @@ def _label(finding: Finding) -> str:
     severity = finding.get("severity", "warning")
     emoji = SEVERITY_EMOJI.get(severity, "💡")
     rule_id = finding.get("rule_id", "")
-    label_parts = [finding.get("agent"), rule_id]
-    label_parts = [part for part in label_parts if part and part != _BEYOND_RULE_ID]
+    label_parts = [finding.get("agent"), rule_id if has_real_rule_id(rule_id) else None]
+    label_parts = [part for part in label_parts if part]
     parts = [f"{emoji} {severity}", *label_parts]
     return FINDING_LABEL_SEPARATOR.join(parts)
 
@@ -175,7 +179,9 @@ def _inline_code(text: str) -> str:
     """Wrap `text` as inline code, padding when it would otherwise collide with the fence.
 
     One backtick unless the text itself contains a run: three would read as the start of
-    a fenced block rather than an inline span.
+    a fenced block rather than an inline span. The padding space is needed because GFM
+    treats a backtick immediately touching the fence as extending it, which would
+    swallow part of `text` into the delimiter instead of rendering it as content.
     """
     fence = _fence_for(text, minimum=1)
     pad = " " if text.startswith("`") or text.endswith("`") else ""
@@ -183,6 +189,10 @@ def _inline_code(text: str) -> str:
 
 
 def _fence_for(text: str, minimum: int = 3) -> str:
-    """Shortest backtick run that can delimit `text` without being closed early by it."""
+    """Shortest backtick run that can delimit `text` without being closed early by it.
+
+    `minimum` must be >= 1; values <= 0 are treated as 1, since a zero-length fence
+    can't delimit anything.
+    """
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     return "`" * max(minimum, longest + 1)

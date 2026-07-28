@@ -10,7 +10,7 @@ import logging
 import os
 from urllib.parse import urlsplit
 
-from env_readers import FALSE_VALUES, float_env
+from env_readers import FALSE_VALUES
 
 _log = logging.getLogger(__name__)
 
@@ -33,29 +33,39 @@ def resolve_github_api_base(raw: str, default: str = "https://api.github.com") -
     Every GitHub API call, including the `Authorization: Bearer <token>` header, is
     sent to this host — an unvalidated value would let a malformed or malicious
     override redirect the token to an attacker-controlled host, so anything that
-    isn't an `https://` URL with a host is rejected.
+    isn't an `https://` URL with a host is rejected. Userinfo (`https://user@host/`)
+    is rejected too: different HTTP clients resolve the authority differently when
+    userinfo is present, which an attacker could exploit to steer the token to a
+    host of their choosing.
     """
     value = raw.strip()
     if not value:
         return default
     parsed = urlsplit(value)
-    if parsed.scheme != "https" or not parsed.netloc:
-        _log.warning(f"Invalid GITHUB_API_BASE {raw!r}; must be an https:// URL with a host. Falling back to {default!r}.")
+    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+        _log.warning(f"Invalid GITHUB_API_BASE {raw!r}; must be an https:// URL with a host and no userinfo. Falling back to {default!r}.")
         return default
     return value
 
 
-def resolve_fuzzy_threshold(default: float = 0.75) -> float:
+def resolve_fuzzy_threshold(raw: str, default: float = 0.75) -> float:
     """Text similarity above which two findings are treated as the same underlying
     issue even when nothing else matches (see `comment_filters.is_already_posted`).
     Must be in [0.0, 1.0]: above 1 no findings would ever match as duplicates,
     below 0 every finding would.
     """
-    value = float_env("FUZZY_MATCH_THRESHOLD", default)
-    if not 0.0 <= value <= 1.0:
-        _log.warning(f"FUZZY_MATCH_THRESHOLD {value} outside [0.0, 1.0]; using default {default}.")
+    value = raw.strip()
+    if not value:
         return default
-    return value
+    try:
+        parsed = float(value)
+    except ValueError:
+        _log.warning(f"Invalid float value for FUZZY_MATCH_THRESHOLD: {value!r}; using default {default}.")
+        return default
+    if not 0.0 <= parsed <= 1.0:
+        _log.warning(f"FUZZY_MATCH_THRESHOLD {parsed} outside [0.0, 1.0]; using default {default}.")
+        return default
+    return parsed
 
 
 def parse_agents_config(config_content: str, known_slugs: set[str]) -> dict[str, bool]:

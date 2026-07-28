@@ -3,20 +3,26 @@ import re
 
 from config import GITHUB_API_BASE
 from diff_processing.diff_parser import ReviewComment
-from services.http_client import gh_headers, gh_request
+from services.http_client import gh_headers, gh_post_json, gh_request
 
 GET_MAX_RETRIES = 3
 GITHUB_API_PAGE_SIZE = 100
 
-_REPO_RE = re.compile(r"^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+# GitHub username/org rules: alphanumeric or single hyphens, never leading/trailing.
+_OWNER_RE = re.compile(r"^(?!-)(?!.*--)[A-Za-z0-9-]{1,39}(?<!-)$")
+# GitHub repo name rules: alphanumeric, `.`, `_`, `-`; never bare `.`/`..` or a
+# `.git`/`.lock` suffix, which git treats specially.
+_REPO_NAME_RE = re.compile(r"^(?!\.\.?$)(?!.*\.git$)(?!.*\.lock$)[A-Za-z0-9._-]{1,100}$")
+_PR_NUMBER_RE = re.compile(r"^[1-9][0-9]*$")
 
 
 def _validate_repo_and_pr(repo: str, pr_number: str) -> None:
     """Reject a malformed repo/pr_number before it's interpolated into a GitHub API
     URL, where it could otherwise inject extra path segments or query parameters."""
-    if not _REPO_RE.match(repo or ""):
+    owner, _, name = (repo or "").partition("/")
+    if repo is None or "/" not in repo or not _OWNER_RE.match(owner) or not _REPO_NAME_RE.match(name):
         raise ValueError(f"Invalid repo {repo!r}; expected 'owner/name'.")
-    if not str(pr_number).isdigit():
+    if not _PR_NUMBER_RE.match(str(pr_number)):
         raise ValueError(f"Invalid pr_number {pr_number!r}; expected a positive integer.")
 
 
@@ -77,11 +83,6 @@ def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[
         "event": "COMMENT",
         "comments": comments,
     }
-    gh_request(
-        url,
-        data=json.dumps(body).encode(),
-        method="POST",
-        headers=gh_headers("application/vnd.github+json", github_token, content_type="application/json"),
-    )
+    gh_post_json(url, body, github_token)
     summary_suffix = " (+ summary note)" if summary else ""
     print(f"  Posted review with {len(comments)} inline comment(s).{summary_suffix}")

@@ -3,6 +3,7 @@
 import os
 import bisect
 import logging
+from dataclasses import dataclass
 from typing import NamedTuple
 
 from code_context.tree_sitter_parsers import get_parser_for_file
@@ -82,7 +83,7 @@ def resolve_scope_matches_in_source(file_path: str, code: str, target_lines: lis
         return []
 
     found_scopes = set()
-    _collect_scopes(tree.root_node, valid_lines, [], None, found_scopes)
+    _collect_scopes(tree.root_node, valid_lines, _ScopeContext([], None, found_scopes))
     return sorted(found_scopes, key=lambda m: (m.start_line, -m.end_line))
 
 
@@ -117,13 +118,29 @@ def _read_source(file_path: str) -> str | None:
         return raw.decode("utf-8", errors="replace")
 
 
-def _collect_scopes(node, lines, scope_stack, scope_node, found_scopes):
+@dataclass
+class _ScopeContext:
+    """The state threaded through `_collect_scopes`'s descent.
+
+    `scope_stack` and `scope_node` grow into a new context per nested scope (see
+    `entering`); `found_scopes` is the one accumulator every call shares and mutates
+    in place, since it collects results rather than describing "where we are".
+    """
+    scope_stack: list[str]
+    scope_node: object | None
+    found_scopes: set
+
+    def entering(self, label: str, node) -> "_ScopeContext":
+        return _ScopeContext(self.scope_stack + [label], node, self.found_scopes)
+
+
+def _collect_scopes(node, lines, ctx: _ScopeContext):
     """
     Descend once, partitioning `lines` (sorted) among children as we go, so every
     node in the tree is visited at most once regardless of how many target lines
-    there are. `scope_stack` accumulates enclosing function/class labels on the
-    way down and `scope_node` tracks the innermost of them; a line "settles" at the
-    deepest node still containing it, at which point its full scope chain and the
+    there are. `ctx.scope_stack` accumulates enclosing function/class labels on the
+    way down and `ctx.scope_node` tracks the innermost of them; a line "settles" at
+    the deepest node still containing it, at which point its full scope chain and the
     span of its innermost scope are recorded.
     """
     if node.type in _SCOPE_NODE_TYPES:
@@ -131,8 +148,7 @@ def _collect_scopes(node, lines, scope_stack, scope_node, found_scopes):
         if name_node and name_node.text:
             name_str = name_node.text.decode("utf-8", errors="ignore")
             kind = "class" if "class" in node.type else "def"
-            scope_stack = scope_stack + [f"{kind} {name_str}"]
-            scope_node = node
+            ctx = ctx.entering(f"{kind} {name_str}", node)
 
     claimed = 0
     for child in node.children:
@@ -141,12 +157,12 @@ def _collect_scopes(node, lines, scope_stack, scope_node, found_scopes):
         lo = bisect.bisect_left(lines, child_start)
         hi = bisect.bisect_right(lines, child_end)
         if hi > lo:
-            _collect_scopes(child, lines[lo:hi], scope_stack, scope_node, found_scopes)
+            _collect_scopes(child, lines[lo:hi], ctx)
             claimed += hi - lo
 
-    if claimed < len(lines) and scope_stack:
-        start_line, end_line = _scope_span(scope_node)
-        found_scopes.add(ScopeMatch(" -> ".join(scope_stack), start_line, end_line))
+    if claimed < len(lines) and ctx.scope_stack:
+        start_line, end_line = _scope_span(ctx.scope_node)
+        ctx.found_scopes.add(ScopeMatch(" -> ".join(ctx.scope_stack), start_line, end_line))
 
 
 def _scope_span(node) -> tuple[int, int]:

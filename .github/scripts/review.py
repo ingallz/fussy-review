@@ -14,7 +14,7 @@ from config import (
     PR_NUMBER, REPO, GITHUB_TOKEN, MAX_DIFF_CHARS, AGENTS, PROMPTS_DIR,
     MAX_CONCURRENT_AGENTS, MAX_COMMENTS_PER_AGENT, MIN_SEVERITY,
     COMMON_PROMPT_FILE, SEVERITY_EMOJI, FINDING_LABEL_SEPARATOR, DEFAULT_MODEL,
-    POST_FIX_PROMPT,
+    POST_FIX_PROMPT, has_real_rule_id,
 )
 from services.github_service import (
     gh_get_diff, gh_post_review, gh_list_review_comments,
@@ -30,7 +30,7 @@ from diff_processing.comment_filters import (
 from services.ai_service import generate_review, is_transient_error
 from services.providers import get_provider
 from code_context.reference_context import build_reference_context
-from reporting.fix_prompt import build_fix_prompt
+from reporting import build_fix_prompt
 
 PROVIDER = get_provider()
 
@@ -309,7 +309,7 @@ def format_findings(fresh: list[Finding], label: str) -> list[Finding]:
 
 def format_comment_body(severity: str, rule_id: str, review_comment: str, agent_label: str) -> str:
     emoji = SEVERITY_EMOJI.get(severity, "💡")
-    rule = f"{rule_id}{FINDING_LABEL_SEPARATOR}" if rule_id and rule_id != "BEYOND" else ""
+    rule = f"{rule_id}{FINDING_LABEL_SEPARATOR}" if has_real_rule_id(rule_id) else ""
     safe_comment = escape_html_comments(review_comment)
     return f"{emoji} **[{agent_label}{FINDING_LABEL_SEPARATOR}{rule}{severity}]** {safe_comment}"
 
