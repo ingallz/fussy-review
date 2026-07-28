@@ -1,10 +1,14 @@
 import logging
 import os
 from pathlib import Path
+from typing import Callable, TypeVar
 
 _log = logging.getLogger(__name__)
 
-def _typed_env(name: str, default, cast):
+_T = TypeVar("_T")
+
+
+def _typed_env(name: str, default: _T, cast: Callable[[str], _T]) -> _T:
     """Read an env var through `cast`, falling back to `default` when unset or malformed."""
     raw = os.environ.get(name, "").strip()
     if not raw:
@@ -38,9 +42,20 @@ MAX_COMMENTS_PER_AGENT = _int_env("MAX_COMMENTS_PER_AGENT", 10)
 # the body of any single oversized function; MAX_CONTEXT_CHARS caps the block overall.
 MAX_CONTEXT_CHARS = _int_env("MAX_CONTEXT_CHARS", 60000)
 MAX_SCOPE_LINES = _int_env("MAX_SCOPE_LINES", 150)
-# Text similarity above which two findings are treated as the same underlying
-# issue even when nothing else matches (see `comment_filters.is_already_posted`).
-FUZZY_MATCH_THRESHOLD = _float_env("FUZZY_MATCH_THRESHOLD", 0.75)
+def _resolve_fuzzy_threshold(default: float = 0.75) -> float:
+    """Text similarity above which two findings are treated as the same underlying
+    issue even when nothing else matches (see `comment_filters.is_already_posted`).
+    Must be in [0.0, 1.0]: above 1 no findings would ever match as duplicates,
+    below 0 every finding would.
+    """
+    value = _float_env("FUZZY_MATCH_THRESHOLD", default)
+    if not 0.0 <= value <= 1.0:
+        _log.warning(f"FUZZY_MATCH_THRESHOLD {value} outside [0.0, 1.0]; using default {default}.")
+        return default
+    return value
+
+
+FUZZY_MATCH_THRESHOLD = _resolve_fuzzy_threshold()
 PROMPTS_DIR    = Path(__file__).parent.parent / "prompts"
 # Appended to every agent prompt: shared context limits, evidence bar, output contract.
 COMMON_PROMPT_FILE = "_common.md"

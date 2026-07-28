@@ -148,21 +148,24 @@ def index_existing_comments(existing: list[dict]) -> ExistingComments:
     return ExistingComments(fingerprints, texts_by_path)
 
 
-def is_already_posted(comment: dict, existing_fingerprints: set[str], existing_texts: dict[str, list[str]]) -> bool:
+def is_already_posted(comment: dict, existing: ExistingComments) -> bool:
     """Exact fingerprint match first; fuzzy text similarity as a fallback.
 
     The fallback exists for comments posted before the fingerprint marker existed, or
     reworded findings whose anchor no longer matches. `real_quick_ratio`/`quick_ratio`
     are cheap length/multiset upper bounds on the eventual ratio, so most non-matches
-    are pruned before the O(N*M) SequenceMatcher comparison ever runs.
+    are pruned before the O(N*M) SequenceMatcher comparison ever runs. The matcher is
+    built once with `review_comment` as seq1 and reused via `set_seq2` per candidate,
+    since seq1 is the same for every comparison in this loop.
     """
-    if comment["fingerprint"] in existing_fingerprints:
+    if comment["fingerprint"] in existing.fingerprints:
         return True
-    review_comment = comment["review_comment"]
-    for text in existing_texts.get(comment["path"], []):
+    review_comment = comment["review_comment"].strip()
+    matcher = difflib.SequenceMatcher(None, review_comment)
+    for text in existing.texts_by_path.get(comment["path"], []):
         if review_comment == text:
             return True
-        matcher = difflib.SequenceMatcher(None, review_comment, text)
+        matcher.set_seq2(text)
         if matcher.real_quick_ratio() < FUZZY_MATCH_THRESHOLD or matcher.quick_ratio() < FUZZY_MATCH_THRESHOLD:
             continue
         if matcher.ratio() >= FUZZY_MATCH_THRESHOLD:
@@ -170,8 +173,6 @@ def is_already_posted(comment: dict, existing_fingerprints: set[str], existing_t
     return False
 
 
-def drop_already_posted(
-    comments: list[dict], existing_fingerprints: set[str], existing_texts: dict[str, list[str]]
-) -> list[dict]:
+def drop_already_posted(comments: list[dict], existing: ExistingComments) -> list[dict]:
     """Filter out findings a previous action run already posted on this PR."""
-    return [c for c in comments if not is_already_posted(c, existing_fingerprints, existing_texts)]
+    return [c for c in comments if not is_already_posted(c, existing)]

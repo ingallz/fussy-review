@@ -18,7 +18,7 @@ from config import (
 from services.github_service import gh_get_diff, gh_post_review, gh_list_review_comments
 from diff_processing.diff_parser import DiffFile, parse_diff, map_comments_to_lines, split_diff_into_chunks
 from diff_processing.comment_filters import (
-    filter_by_min_severity, apply_noise_budget, merge_duplicate_lines,
+    ExistingComments, filter_by_min_severity, apply_noise_budget, merge_duplicate_lines,
     compute_fingerprint, index_existing_comments, drop_already_posted,
 )
 from services.ai_service import gemini
@@ -32,8 +32,7 @@ class ReviewContext:
     total_agents: int
     diff_files: list[DiffFile]
     user_msg: str
-    existing_fingerprints: set[str]
-    existing_texts: dict[str, list[str]]
+    existing: ExistingComments
 
 
 @dataclass
@@ -42,8 +41,7 @@ class RunConfig:
     positional parameters so adding a new run-wide setting doesn't touch its call site."""
     num_chunks: int
     total_agents: int
-    existing_fingerprints: set[str]
-    existing_texts: dict[str, list[str]]
+    existing: ExistingComments
 
 
 @lru_cache(maxsize=None)
@@ -91,7 +89,7 @@ def run_agent(i, slug, label, ctx: ReviewContext) -> list[dict] | None:
 
     for comment in kept:
         comment["fingerprint"] = compute_fingerprint(comment["path"], comment["anchor"], label)
-    fresh = drop_already_posted(kept, ctx.existing_fingerprints, ctx.existing_texts)
+    fresh = drop_already_posted(kept, ctx.existing)
     repeated = len(kept) - len(fresh)
     if repeated:
         print(f"    Skipped {repeated} finding(s) already posted in a previous run.")
@@ -114,7 +112,7 @@ def validate_required_env():
         sys.exit(1)
 
 
-def process_chunk(chunk, chunk_idx, config: RunConfig) -> int:
+def process_chunk(chunk, chunk_idx, config: RunConfig) -> tuple[int, list[dict]]:
     if config.num_chunks > 1:
         print(f"\n==================================================")
         print(f"📦 [Chunk {chunk_idx}/{config.num_chunks}] Size: {len(chunk):,} chars")
@@ -128,8 +126,7 @@ def process_chunk(chunk, chunk_idx, config: RunConfig) -> int:
         print(f"  Added {len(reference):,} chars of enclosing-scope reference context.")
     user_msg = f"{reference}## DIFF TO REVIEW\n\n```diff\n{chunk}\n```"
     ctx = ReviewContext(
-        chunk_idx, config.num_chunks, config.total_agents, diff_files, user_msg,
-        config.existing_fingerprints, config.existing_texts,
+        chunk_idx, config.num_chunks, config.total_agents, diff_files, user_msg, config.existing,
     )
 
     failures = 0
@@ -150,15 +147,14 @@ def process_chunk(chunk, chunk_idx, config: RunConfig) -> int:
                 print(f"    ⚠️  Agent worker raised an unhandled exception: {exc}", file=sys.stderr)
                 failures += 1
 
-    failures += post_findings(findings)
-    return failures
+    return failures, findings
 
 
 def post_findings(findings: list[dict]) -> int:
     """Merge every agent's findings into a single review so one line never gets one
     comment per agent. Returns 1 if posting failed, 0 otherwise."""
     if not findings:
-        print("\n  ✅ No issues found in this chunk.")
+        print("\n  ✅ No issues found.")
         return 0
 
     comments = merge_duplicate_lines(findings)
@@ -179,18 +175,19 @@ def main():
     logging.basicConfig(level=logging.INFO, format="    %(levelname)s %(message)s", stream=sys.stderr)
     validate_required_env()
 
-    print(f"Fetching diff for PR #{PR_NUMBER} in {REPO}…")
-    diff = gh_get_diff(REPO, PR_NUMBER, GITHUB_TOKEN)
+    print(f"Fetching diff and existing review comments for PR #{PR_NUMBER} in {REPO}…")
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        diff_future = executor.submit(gh_get_diff, REPO, PR_NUMBER, GITHUB_TOKEN)
+        comments_future = executor.submit(gh_list_review_comments, REPO, PR_NUMBER, GITHUB_TOKEN)
+        diff = diff_future.result()
+        try:
+            existing_comments = comments_future.result()
+        except Exception as exc:
+            print(f"⚠️  Failed to fetch existing review comments, proceeding without dedup: {exc}", file=sys.stderr)
+            existing_comments = []
     diff_len = len(diff)
-
-    try:
-        existing_comments = gh_list_review_comments(REPO, PR_NUMBER, GITHUB_TOKEN)
-    except Exception as exc:
-        print(f"⚠️  Failed to fetch existing review comments, proceeding without dedup: {exc}", file=sys.stderr)
-        existing_comments = []
     existing = index_existing_comments(existing_comments)
-    existing_fingerprints, existing_texts = existing.fingerprints, existing.texts_by_path
-    print(f"Found {len(existing_comments)} existing review comment(s) ({len(existing_fingerprints)} fingerprinted) from previous runs.")
+    print(f"Found {len(existing_comments)} existing review comment(s) ({len(existing.fingerprints)} fingerprinted) from previous runs.")
 
     chunks = split_diff_into_chunks(diff, MAX_DIFF_CHARS)
     num_chunks = len(chunks)
@@ -200,11 +197,16 @@ def main():
     else:
         print(f"Loaded diff ({diff_len:,} chars)")
 
-    config = RunConfig(num_chunks, len(AGENTS), existing_fingerprints, existing_texts)
+    config = RunConfig(num_chunks, len(AGENTS), existing)
 
     total_failures = 0
+    all_findings = []
     for chunk_idx, chunk in enumerate(chunks, 1):
-        total_failures += process_chunk(chunk, chunk_idx, config)
+        failures, findings = process_chunk(chunk, chunk_idx, config)
+        total_failures += failures
+        all_findings.extend(findings)
+
+    total_failures += post_findings(all_findings)
 
     if total_failures:
         print(f"\n❌ {total_failures} agent run(s) failed. See warnings above.", file=sys.stderr)
