@@ -133,13 +133,18 @@ MODEL_HIERARCHY = [name for name, _ in _MODELS]
 RPM_LIMITS = dict(_MODELS)
 
 
+# Model override precedence: an explicit AI_MODEL wins over the provider-specific
+# GEMINI_MODEL / NVIDIA_MODEL fallback (documented in .env.example).
+_MODEL_OVERRIDE_ENV_VARS = ("AI_MODEL", f"{AI_PROVIDER.upper()}_MODEL")
+
+
 def _resolve_default_model() -> str:
-    """Pin the model to start from: `AI_MODEL`, or the provider-specific
-    `GEMINI_MODEL` / `NVIDIA_MODEL`. Deranking only ever moves down
-    `MODEL_HIERARCHY`, so the default is its first (strongest) entry — a default
-    taken from the middle would permanently forfeit every stronger model above it.
+    """Pin the model to start from, per `_MODEL_OVERRIDE_ENV_VARS`. Deranking only
+    ever moves down `MODEL_HIERARCHY`, so the default is its first (strongest) entry
+    — a default taken from the middle would permanently forfeit every stronger model
+    above it.
     """
-    for name in ("AI_MODEL", f"{AI_PROVIDER.upper()}_MODEL"):
+    for name in _MODEL_OVERRIDE_ENV_VARS:
         override = os.environ.get(name, "").strip()
         if override:
             return override
@@ -150,14 +155,21 @@ DEFAULT_MODEL = _resolve_default_model()
 
 # NVIDIA's larger reasoning models routinely spend more than a minute on a full diff
 # chunk, so they get a longer per-request ceiling than Gemini's flash tier needs.
-_DEFAULT_REQUEST_TIMEOUT_S = {"gemini": 120, "nvidia": 300}
+GEMINI_TIMEOUT_S = 120
+NVIDIA_TIMEOUT_S = 300
+_DEFAULT_REQUEST_TIMEOUT_S = {"gemini": GEMINI_TIMEOUT_S, "nvidia": NVIDIA_TIMEOUT_S}
 REQUEST_TIMEOUT_S = _int_env("REQUEST_TIMEOUT_S", _DEFAULT_REQUEST_TIMEOUT_S[AI_PROVIDER])
 REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_S * 1000  # the Gemini SDK takes milliseconds
 
-TRANSIENT_ERROR_KEYWORDS = (
-    "429", "resource_exhausted", "resourceexhausted", "504", "503", "gateway timeout",
-    "timed out", "timeout", "404", "not found", "410", "end of life", "overloaded",
-)
+# "resource_exhausted" matches the API's JSON error-reason string (RESOURCE_EXHAUSTED,
+# lowercased); "resourceexhausted" matches the SDK exception class name
+# (ResourceExhausted) that some providers surface instead, which drops the underscore.
+RATE_LIMIT_KEYWORDS = ("429", "resource_exhausted", "resourceexhausted")
+SERVER_ERROR_KEYWORDS = ("504", "503", "gateway timeout", "overloaded")
+TIMEOUT_KEYWORDS = ("timed out", "timeout")
+NOT_FOUND_KEYWORDS = ("404", "not found", "410", "end of life")
+
+TRANSIENT_ERROR_KEYWORDS = RATE_LIMIT_KEYWORDS + SERVER_ERROR_KEYWORDS + TIMEOUT_KEYWORDS + NOT_FOUND_KEYWORDS
 
 # Ordered most to least severe; index doubles as the sort/threshold rank.
 SEVERITY_ORDER = ("blocker", "warning", "nit")
