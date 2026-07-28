@@ -23,8 +23,18 @@ from diff_processing.comment_filters import (
     ExistingComments, filter_by_min_severity, apply_noise_budget, merge_duplicate_lines,
     compute_fingerprint, index_existing_comments, drop_already_posted, escape_html_comments,
 )
-from services.ai_service import gemini
+from services.ai_service import gemini, is_transient_error
 from code_context.reference_context import build_reference_context
+
+
+@dataclass
+class AgentOutcome:
+    """Result of one agent run. `findings` is None on failure; `quota_exhausted`
+    distinguishes a Gemini quota/rate-limit exhaustion (external, self-recovering —
+    doesn't indict this PR's code) from a genuine failure (bug, bad auth, malformed
+    response) that should still fail the check."""
+    findings: list[Finding] | None
+    quota_exhausted: bool = False
 
 
 @dataclass
@@ -62,8 +72,8 @@ def format_comment_body(severity: str, rule_id: str, review_comment: str, agent_
     return f"{emoji} **[{agent_label}{FINDING_LABEL_SEPARATOR}{rule}{severity}]** {safe_comment}"
 
 
-def run_agent(i, slug, label, ctx: ReviewContext) -> list[Finding] | None:
-    """Run one agent over the chunk and return its findings, or None if the run failed."""
+def run_agent(i, slug, label, ctx: ReviewContext) -> AgentOutcome:
+    """Run one agent over the chunk and return its outcome."""
     agent_display = f"{label} (Part {ctx.chunk_idx}/{ctx.num_chunks})" if ctx.num_chunks > 1 else label
 
     print(f"\n  --------------------------------------------------")
@@ -73,13 +83,15 @@ def run_agent(i, slug, label, ctx: ReviewContext) -> list[Finding] | None:
         system_prompt = load_system_prompt(slug)
     except OSError as exc:
         print(f"    ⚠️  [Rule {i+1}/{ctx.total_agents}] Failed to read prompt for '{slug}': {exc}", file=sys.stderr)
-        return None
+        return AgentOutcome(None)
     try:
         result = gemini(system_prompt, ctx.user_msg, agent_name=agent_display)
         print(f"    Got {len(result.reviews)} review(s)")
     except Exception as exc:
-        print(f"    ⚠️  [Rule {i+1}/{ctx.total_agents}] {agent_display} agent failed: {exc}", file=sys.stderr)
-        return None
+        quota_exhausted = is_transient_error(exc)
+        reason = "ran out of quota/rate-limit retries across every fallback model" if quota_exhausted else "failed"
+        print(f"    ⚠️  [Rule {i+1}/{ctx.total_agents}] {agent_display} agent {reason}: {exc}", file=sys.stderr)
+        return AgentOutcome(None, quota_exhausted=quota_exhausted)
 
     anchored = map_comments_to_lines(ctx.diff_files, result)
     unmatched = len(result.reviews) - len(anchored)
@@ -103,7 +115,7 @@ def run_agent(i, slug, label, ctx: ReviewContext) -> list[Finding] | None:
         comment["body"] = format_comment_body(
             comment["severity"], comment["rule_id"], comment["review_comment"], label
         )
-    return fresh
+    return AgentOutcome(fresh)
 
 
 def validate_required_env():
@@ -115,7 +127,7 @@ def validate_required_env():
         sys.exit(1)
 
 
-def process_chunk(chunk, chunk_idx, config: RunConfig) -> tuple[int, list[Finding]]:
+def process_chunk(chunk, chunk_idx, config: RunConfig) -> tuple[int, int, list[Finding]]:
     if config.num_chunks > 1:
         print(f"\n==================================================")
         print(f"📦 [Chunk {chunk_idx}/{config.num_chunks}] Size: {len(chunk):,} chars")
@@ -133,6 +145,7 @@ def process_chunk(chunk, chunk_idx, config: RunConfig) -> tuple[int, list[Findin
     )
 
     failures = 0
+    quota_exhausted = 0
     findings = []
     with ThreadPoolExecutor(max_workers=MAX_CONCURRENT_AGENTS) as executor:
         futures = [
@@ -141,31 +154,48 @@ def process_chunk(chunk, chunk_idx, config: RunConfig) -> tuple[int, list[Findin
         ]
         for future in futures:
             try:
-                result = future.result()
-                if result is None:
-                    failures += 1
-                else:
-                    findings.extend(result)
+                outcome = future.result()
             except Exception as exc:
                 print(f"    ⚠️  Agent worker raised an unhandled exception: {exc}", file=sys.stderr)
                 failures += 1
+                continue
+            if outcome.findings is None:
+                if outcome.quota_exhausted:
+                    quota_exhausted += 1
+                else:
+                    failures += 1
+            else:
+                findings.extend(outcome.findings)
 
-    return failures, findings
+    return failures, quota_exhausted, findings
 
 
-def post_findings(findings: list[Finding]) -> int:
+def post_findings(findings: list[Finding], quota_exhausted: int = 0) -> int:
     """Merge every agent's findings into a single review so one line never gets one
-    comment per agent. Returns 1 if posting failed, 0 otherwise."""
-    if not findings:
+    comment per agent. Returns 1 if posting failed, 0 otherwise.
+
+    `quota_exhausted` becomes a summary note on the review so a run degraded by
+    Gemini quota/rate-limit exhaustion is visible on the PR itself, not just in the
+    Actions log — even when there happen to be no inline comments to attach it to.
+    """
+    summary = ""
+    if quota_exhausted:
+        summary = (
+            f"⚠️ {quota_exhausted} review agent(s) could not run this pass: the Gemini API ran out of "
+            "quota/rate-limit retries across every fallback model. This review may be incomplete for this "
+            "commit — rerun once quota recovers, or check billing/quota for the configured `GEMINI_API_KEY`."
+        )
+
+    if not findings and not summary:
         print("\n  ✅ No issues found.")
         return 0
 
-    comments = merge_duplicate_lines(findings)
+    comments = merge_duplicate_lines(findings) if findings else []
     merged_away = len(findings) - len(comments)
     suffix = f" ({merged_away} merged onto shared lines)" if merged_away else ""
     print(f"\n  Posting {len(comments)} inline comment(s) from {len(findings)} finding(s){suffix}…")
     try:
-        gh_post_review(REPO, PR_NUMBER, GITHUB_TOKEN, comments)
+        gh_post_review(REPO, PR_NUMBER, GITHUB_TOKEN, comments, summary)
     except Exception as exc:
         print(f"  ⚠️  Failed to post review: {exc}", file=sys.stderr)
         return 1
@@ -203,17 +233,27 @@ def main():
     config = RunConfig(num_chunks, len(AGENTS), comment_index)
 
     total_failures = 0
+    total_quota_exhausted = 0
     all_findings = []
     for chunk_idx, chunk in enumerate(chunks, 1):
-        failures, findings = process_chunk(chunk, chunk_idx, config)
+        failures, quota_exhausted, findings = process_chunk(chunk, chunk_idx, config)
         total_failures += failures
+        total_quota_exhausted += quota_exhausted
         all_findings.extend(findings)
 
-    total_failures += post_findings(all_findings)
+    total_failures += post_findings(all_findings, total_quota_exhausted)
 
     if total_failures:
         print(f"\n❌ {total_failures} agent run(s) failed. See warnings above.", file=sys.stderr)
         sys.exit(1)
+
+    if total_quota_exhausted:
+        print(
+            f"\n⚠️  {total_quota_exhausted} agent run(s) skipped: Gemini quota/rate-limit exhausted. "
+            "Not failing the check — this is an external quota issue, not a defect in this PR. "
+            "See the summary note posted on the PR.",
+            file=sys.stderr,
+        )
 
     print("\nDone ✅")
 

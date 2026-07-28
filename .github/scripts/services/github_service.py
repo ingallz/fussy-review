@@ -91,14 +91,20 @@ def gh_list_review_comments(repo: str, pr_number: str, github_token: str) -> lis
     return comments
 
 
-def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[ReviewComment]) -> None:
-    """Post inline review comments using the Pull Request Review API."""
-    if not comments:
+def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[ReviewComment], summary: str = "") -> None:
+    """Post inline review comments using the Pull Request Review API.
+
+    `summary` becomes the review's top-level body — used on its own (with no inline
+    comments) to surface a note GitHub's COMMENT event requires a non-empty body for
+    when there's nothing else to attach it to, e.g. a run where every finding was
+    already posted but some agents still failed.
+    """
+    if not comments and not summary:
         print("  No comments to post.")
         return
     url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}/reviews"
     body = {
-        "body": "",
+        "body": summary,
         "event": "COMMENT",
         "comments": comments,
     }
@@ -108,5 +114,5 @@ def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[
         "Content-Type": "application/json",
         "X-GitHub-Api-Version": "2022-11-28",
     })
-    print(f"  Posted review with {len(comments)} inline comment(s).")
+    print(f"  Posted review with {len(comments)} inline comment(s)." + (" (+ summary note)" if summary else ""))
 
