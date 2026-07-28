@@ -22,8 +22,8 @@ _GEMINI_MODELS = [
 # requests/minute across the whole account, so each model is held well under that —
 # agents run concurrently while the limiter only paces one model at a time.
 _NVIDIA_MODELS = [
-    ("z-ai/glm-5.2", 25),
     ("minimaxai/minimax-m3", 25),
+    ("z-ai/glm-5.2", 25),
     ("deepseek-ai/deepseek-v4-pro", 25),
     ("nvidia/nemotron-3-super-120b-a12b", 25),
 ]
