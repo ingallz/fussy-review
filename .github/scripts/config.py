@@ -4,28 +4,24 @@ from pathlib import Path
 
 _log = logging.getLogger(__name__)
 
-def _int_env(name: str, default: int) -> int:
-    """Read an int env var, falling back to the default when unset or malformed."""
+def _typed_env(name: str, default, cast):
+    """Read an env var through `cast`, falling back to `default` when unset or malformed."""
     raw = os.environ.get(name, "").strip()
     if not raw:
         return default
     try:
-        return int(raw)
+        return cast(raw)
     except ValueError:
-        _log.warning(f"Invalid integer value for {name}: {raw!r}; using default {default}.")
+        _log.warning(f"Invalid {cast.__name__} value for {name}: {raw!r}; using default {default}.")
         return default
+
+
+def _int_env(name: str, default: int) -> int:
+    return _typed_env(name, default, int)
 
 
 def _float_env(name: str, default: float) -> float:
-    """Read a float env var, falling back to the default when unset or malformed."""
-    raw = os.environ.get(name, "").strip()
-    if not raw:
-        return default
-    try:
-        return float(raw)
-    except ValueError:
-        _log.warning(f"Invalid float value for {name}: {raw!r}; using default {default}.")
-        return default
+    return _typed_env(name, default, float)
 
 
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")

@@ -27,16 +27,25 @@ _FINGERPRINT_HASH_LENGTH = 12
 # Mirrors `format_comment_body`'s template so a previous run's rendered comment can
 # be split back into its individual findings, built from the same constants the
 # template uses so the two can't silently drift apart. The emoji class covers
-# each severity icon's base codepoint; `️?` swallows the variation selector
-# "warning" carries. The lookahead requires a full header start (not just a bare
-# emoji) so a finding whose text happens to contain a paragraph starting with one
-# of these emoji doesn't get truncated there.
+# each severity icon's base codepoint; the literal `\ufe0f?` swallows the variation selector
+# "warning" carries (escaped explicitly since the raw character is invisible and
+# formatters/Unicode normalization can silently drop it, breaking the regex). The
+# lookahead requires a full header start (not just a bare emoji) so a finding
+# whose text happens to contain a paragraph starting with one of these emoji
+# doesn't get truncated there.
 _EMOJI_CLASS = "".join(dict.fromkeys(emoji[0] for emoji in SEVERITY_EMOJI.values()))
 _SEP = re.escape(FINDING_LABEL_SEPARATOR.strip())
-_HEADER_START = rf"[{_EMOJI_CLASS}]️?\s*\*\*\["
+_HEADER_START = rf"[{_EMOJI_CLASS}]\ufe0f?\s*\*\*\["
 _FOOTER_START = rf"<!--\s*{_FINGERPRINT_MARKER}"
+
+# A header label is `text · text` (agent · optional rule id · severity); the
+# optional-rule-id variant repeats the same `label ·` shape once more before the
+# final label, so it's expressed as an optional repetition of `_LABEL_PATTERN`
+# rather than duplicated inline.
+_LABEL_PATTERN = rf"[^{_SEP}\]]+?{_SEP}\s*"
+_OPTIONAL_RULE_PATTERN = rf"(?:{_LABEL_PATTERN})?"
 _SEGMENT_RE = re.compile(
-    rf"{_HEADER_START}[^{_SEP}\]]+?{_SEP}\s*(?:[^{_SEP}\]]+?{_SEP}\s*)?[^\]]+?\]\*\*\s*"
+    rf"{_HEADER_START}{_LABEL_PATTERN}{_OPTIONAL_RULE_PATTERN}[^\]]+?\]\*\*\s*"
     rf"(?P<text>.*?)(?=\n\n{_HEADER_START}|\n\n{_FOOTER_START}|\Z)",
     re.DOTALL,
 )
