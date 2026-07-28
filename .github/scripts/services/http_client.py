@@ -28,14 +28,17 @@ def gh_headers(accept: str, github_token: str, *, content_type: str = None) -> d
     return headers
 
 
-def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: dict, max_retries: int = 0) -> bytes:
+def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: dict, max_retries: int = 0, timeout: int = HTTP_TIMEOUT_SECONDS) -> bytes:
     """Build and send a GitHub API request, returning the raw response body.
 
     Retries (with exponential backoff) are only safe for idempotent requests, so
     callers must opt in via max_retries — GET requests default their own retries
     in the wrapper functions below, POSTs stay non-retrying to avoid duplicate side effects.
+
+    `timeout` defaults to `HTTP_TIMEOUT_SECONDS` but callers for whom a stall is more
+    costly (e.g. a best-effort call at the very end of the run) can pass a shorter one.
     """
-    kwargs = {"timeout": HTTP_TIMEOUT_SECONDS}
+    kwargs = {"timeout": timeout}
     if _ssl_context:
         kwargs["context"] = _ssl_context
 

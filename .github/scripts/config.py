@@ -2,6 +2,7 @@ import logging
 import os
 from pathlib import Path
 from typing import Callable, TypeVar
+from urllib.parse import urlsplit
 
 from model_catalog import models_for
 
@@ -71,9 +72,26 @@ NVIDIA_MAX_TOKENS = _int_env("NVIDIA_MAX_TOKENS", 16384)
 GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")
 REPO           = os.environ.get("GITHUB_REPOSITORY", "")
 PR_NUMBER      = os.environ.get("PR_NUMBER", "")
-# Points at github.com by default; override for a GitHub Enterprise Server instance
-# (e.g. https://github.example.com/api/v3).
-GITHUB_API_BASE = os.environ.get("GITHUB_API_BASE", "").strip() or "https://api.github.com"
+def _resolve_github_api_base(raw: str, default: str = "https://api.github.com") -> str:
+    """Points at github.com by default; override for a GitHub Enterprise Server instance
+    (e.g. https://github.example.com/api/v3).
+
+    Every GitHub API call, including the `Authorization: Bearer <token>` header, is
+    sent to this host — an unvalidated value would let a malformed or malicious
+    override redirect the token to an attacker-controlled host, so anything that
+    isn't an `https://` URL with a host is rejected.
+    """
+    value = raw.strip()
+    if not value:
+        return default
+    parsed = urlsplit(value)
+    if parsed.scheme != "https" or not parsed.netloc:
+        _log.warning(f"Invalid GITHUB_API_BASE {raw!r}; must be an https:// URL with a host. Falling back to {default!r}.")
+        return default
+    return value
+
+
+GITHUB_API_BASE = _resolve_github_api_base(os.environ.get("GITHUB_API_BASE", ""))
 MAX_DIFF_CHARS = _int_env("MAX_DIFF_CHARS", 35000)
 MAX_CONCURRENT_AGENTS = _int_env("MAX_CONCURRENT_AGENTS", 3)
 # Noise budget: hard cap on findings kept per agent per chunk, mirroring the cap
@@ -182,8 +200,13 @@ RATE_LIMIT_KEYWORDS = ("429", "resource_exhausted", "resourceexhausted")
 SERVER_ERROR_KEYWORDS = ("504", "503", "gateway timeout", "overloaded")
 TIMEOUT_KEYWORDS = ("timed out", "timeout")
 NOT_FOUND_KEYWORDS = ("404", "not found", "410", "end of life")
+# Network-level failures from the HTTP client (e.g. openai's APIConnectionError,
+# "Connection error.") — a blip talking to the provider, not a defect in the request.
+CONNECTION_ERROR_KEYWORDS = ("connection error", "connection reset", "connection refused")
 
-TRANSIENT_ERROR_KEYWORDS = RATE_LIMIT_KEYWORDS + SERVER_ERROR_KEYWORDS + TIMEOUT_KEYWORDS + NOT_FOUND_KEYWORDS
+TRANSIENT_ERROR_KEYWORDS = (
+    RATE_LIMIT_KEYWORDS + SERVER_ERROR_KEYWORDS + TIMEOUT_KEYWORDS + NOT_FOUND_KEYWORDS + CONNECTION_ERROR_KEYWORDS
+)
 
 # Ordered most to least severe; index doubles as the sort/threshold rank.
 SEVERITY_ORDER = ("blocker", "warning", "nit")
