@@ -16,7 +16,7 @@ from config import (
     COMMON_PROMPT_FILE, SEVERITY_EMOJI, FINDING_LABEL_SEPARATOR,
 )
 from services.github_service import gh_get_diff, gh_post_review, gh_list_review_comments
-from diff_processing.diff_parser import parse_diff, map_comments_to_lines, split_diff_into_chunks
+from diff_processing.diff_parser import DiffFile, parse_diff, map_comments_to_lines, split_diff_into_chunks
 from diff_processing.comment_filters import (
     filter_by_min_severity, apply_noise_budget, merge_duplicate_lines,
     compute_fingerprint, index_existing_comments, drop_already_posted,
@@ -30,10 +30,10 @@ class ReviewContext:
     chunk_idx: int
     num_chunks: int
     total_agents: int
-    diff_files: list
+    diff_files: list[DiffFile]
     user_msg: str
-    existing_fingerprints: set
-    existing_texts: dict
+    existing_fingerprints: set[str]
+    existing_texts: dict[str, list[str]]
 
 
 @dataclass
@@ -42,8 +42,8 @@ class RunConfig:
     positional parameters so adding a new run-wide setting doesn't touch its call site."""
     num_chunks: int
     total_agents: int
-    existing_fingerprints: set
-    existing_texts: dict
+    existing_fingerprints: set[str]
+    existing_texts: dict[str, list[str]]
 
 
 @lru_cache(maxsize=None)

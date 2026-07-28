@@ -61,7 +61,7 @@ _KNOWN_AGENT_SLUGS = {slug for slug, _ in _ALL_AGENTS}
 _FALSE_VALUES = {"false", "no", "0", "off"}
 
 
-def _parse_agents_config(config_content: str) -> dict:
+def _parse_agents_config(config_content: str) -> dict[str, bool]:
     """Parse the AGENTS_CONFIG env var into a {slug: enabled} dict.
 
     Expected format is one `slug: value` pair per line. Blank lines and
@@ -71,7 +71,7 @@ def _parse_agents_config(config_content: str) -> dict:
     stripping and lowercasing, it is one of `_FALSE_VALUES` — anything else
     is treated as truthy (agent enabled).
     """
-    config = {}
+    config: dict[str, bool] = {}
     for line in config_content.splitlines():
         line = line.split("#", 1)[0].strip()
         if not line or ":" not in line:

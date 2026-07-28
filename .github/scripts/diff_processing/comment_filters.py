@@ -34,9 +34,10 @@ _FINGERPRINT_HASH_LENGTH = 12
 _EMOJI_CLASS = "".join(dict.fromkeys(emoji[0] for emoji in SEVERITY_EMOJI.values()))
 _SEP = re.escape(FINDING_LABEL_SEPARATOR.strip())
 _HEADER_START = rf"[{_EMOJI_CLASS}]️?\s*\*\*\["
+_FOOTER_START = rf"<!--\s*{_FINGERPRINT_MARKER}"
 _SEGMENT_RE = re.compile(
     rf"{_HEADER_START}[^{_SEP}\]]+?{_SEP}\s*(?:[^{_SEP}\]]+?{_SEP}\s*)?[^\]]+?\]\*\*\s*"
-    rf"(?P<text>.*?)(?=\n\n{_HEADER_START}|\n\n<!--|\Z)",
+    rf"(?P<text>.*?)(?=\n\n{_HEADER_START}|\n\n{_FOOTER_START}|\Z)",
     re.DOTALL,
 )
 
@@ -120,6 +121,11 @@ class ExistingComments:
 
 
 def index_existing_comments(existing: list[dict]) -> ExistingComments:
+    """Parse previously-posted comment bodies into the lookup `is_already_posted` checks.
+
+    Splits each rendered comment (which may hold several merged findings, see
+    `merge_duplicate_lines`) back into fingerprints and per-finding text via `_SEGMENT_RE`.
+    """
     fingerprints: set[str] = set()
     texts_by_path: dict[str, list[str]] = {}
     for comment in existing:
@@ -134,12 +140,25 @@ def index_existing_comments(existing: list[dict]) -> ExistingComments:
 
 
 def is_already_posted(comment: dict, existing_fingerprints: set[str], existing_texts: dict[str, list[str]]) -> bool:
+    """Exact fingerprint match first; fuzzy text similarity as a fallback.
+
+    The fallback exists for comments posted before the fingerprint marker existed, or
+    reworded findings whose anchor no longer matches. `real_quick_ratio`/`quick_ratio`
+    are cheap length/multiset upper bounds on the eventual ratio, so most non-matches
+    are pruned before the O(N*M) SequenceMatcher comparison ever runs.
+    """
     if comment["fingerprint"] in existing_fingerprints:
         return True
-    return any(
-        difflib.SequenceMatcher(None, comment["review_comment"], text).ratio() >= FUZZY_MATCH_THRESHOLD
-        for text in existing_texts.get(comment["path"], [])
-    )
+    review_comment = comment["review_comment"]
+    for text in existing_texts.get(comment["path"], []):
+        if review_comment == text:
+            return True
+        matcher = difflib.SequenceMatcher(None, review_comment, text)
+        if matcher.real_quick_ratio() < FUZZY_MATCH_THRESHOLD or matcher.quick_ratio() < FUZZY_MATCH_THRESHOLD:
+            continue
+        if matcher.ratio() >= FUZZY_MATCH_THRESHOLD:
+            return True
+    return False
 
 
 def drop_already_posted(
