@@ -14,14 +14,22 @@ import logging
 import re
 from dataclasses import dataclass
 from config import SEVERITY_ORDER, SEVERITY_EMOJI, FINDING_LABEL_SEPARATOR, FUZZY_MATCH_THRESHOLD
-from diff_processing.diff_parser import COMMENT_SIDE
+from diff_processing.diff_parser import COMMENT_SIDE, Finding, ReviewComment
 
 _log = logging.getLogger(__name__)
 
 _UNKNOWN_SEVERITY_RANK = len(SEVERITY_ORDER)
 
 _FINGERPRINT_MARKER = "fussy-review"
-_FINGERPRINT_RE = re.compile(rf"<!--\s*{_FINGERPRINT_MARKER}\s+fps=([0-9a-f,]+)\s*-->")
+# Anchored to the absolute end of the body (`\Z`, not `$`, which would also match
+# just before a trailing newline): `merge_duplicate_lines` always appends this
+# trailer last, so nothing legitimate ever follows it. An AI review_comment can
+# quote attacker-controlled diff content verbatim, and that content could contain
+# a forged `<!-- fussy-review fps=... -->` marker; without the anchor, `.search()`
+# would happily match that forged marker wherever it sits in the body and poison
+# `fingerprints` with an attacker-chosen hash, letting them silently suppress a
+# real future finding. Anchoring guarantees only our own appended trailer counts.
+_FINGERPRINT_RE = re.compile(rf"<!--\s*{_FINGERPRINT_MARKER}\s+fps=([0-9a-f,]+)\s*-->\s*\Z")
 _FINGERPRINT_HASH_LENGTH = 12
 
 # Mirrors `format_comment_body`'s template so a previous run's rendered comment can
@@ -59,12 +67,12 @@ def severity_rank(severity: str) -> int:
         return _UNKNOWN_SEVERITY_RANK
 
 
-def filter_by_min_severity(comments: list[dict], min_severity: str) -> list[dict]:
+def filter_by_min_severity(comments: list[Finding], min_severity: str) -> list[Finding]:
     threshold = severity_rank(min_severity)
     return [c for c in comments if severity_rank(c.get("severity", "warning")) <= threshold]
 
 
-def apply_noise_budget(comments: list[dict], max_comments: int) -> list[dict]:
+def apply_noise_budget(comments: list[Finding], max_comments: int) -> list[Finding]:
     """Keep only the most severe `max_comments` findings, preserving model order within a severity."""
     if max_comments <= 0 or len(comments) <= max_comments:
         return comments
@@ -72,7 +80,7 @@ def apply_noise_budget(comments: list[dict], max_comments: int) -> list[dict]:
     return ranked[:max_comments]
 
 
-def merge_duplicate_lines(comments: list[dict]) -> list[dict]:
+def merge_duplicate_lines(comments: list[Finding]) -> list[ReviewComment]:
     """Collapse findings sharing a line into one comment.
 
     Overlapping rules across agents can put several findings on the same line.
@@ -82,7 +90,7 @@ def merge_duplicate_lines(comments: list[dict]) -> list[dict]:
     and skip them (see `compute_fingerprint`, `is_already_posted`) — it renders
     invisibly on GitHub.
     """
-    grouped: dict[tuple[str, int], list[dict]] = {}
+    grouped: dict[tuple[str, int], list[Finding]] = {}
     for comment in comments:
         grouped.setdefault((comment["path"], comment["line"]), []).append(comment)
 
@@ -148,7 +156,7 @@ def index_existing_comments(existing: list[dict]) -> ExistingComments:
     return ExistingComments(fingerprints, texts_by_path)
 
 
-def is_already_posted(comment: dict, existing: ExistingComments) -> bool:
+def is_already_posted(comment: Finding, existing: ExistingComments) -> bool:
     """Exact fingerprint match first; fuzzy text similarity as a fallback.
 
     The fallback exists for comments posted before the fingerprint marker existed, or
@@ -173,6 +181,6 @@ def is_already_posted(comment: dict, existing: ExistingComments) -> bool:
     return False
 
 
-def drop_already_posted(comments: list[dict], existing: ExistingComments) -> list[dict]:
+def drop_already_posted(comments: list[Finding], existing: ExistingComments) -> list[Finding]:
     """Filter out findings a previous action run already posted on this PR."""
     return [c for c in comments if not is_already_posted(c, existing)]

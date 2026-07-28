@@ -1,6 +1,7 @@
 import io
 import logging
 import re
+from typing import NotRequired, TypedDict
 
 from schemas import AgentReviewResult
 
@@ -10,6 +11,38 @@ NEW_FILE_PATH_PREFIX = "+++ b/"
 
 # Only added lines may be commented on, so every anchor lands in the new file.
 COMMENT_SIDE = "RIGHT"
+
+
+class Finding(TypedDict):
+    """One review agent's comment, anchored to a line in the diff.
+
+    Built by `map_comments_to_lines` with everything but `fingerprint` and `body`;
+    `review.run_agent` fills those in once the comment survives filtering, since
+    each depends on data (the agent label, the rendered header) not yet available
+    at anchoring time.
+    """
+    path: str
+    line: int
+    side: str
+    severity: str
+    rule_id: str
+    review_comment: str
+    anchor: str
+    fingerprint: NotRequired[str]
+    body: NotRequired[str]
+
+
+class ReviewComment(TypedDict):
+    """One inline comment as posted to the GitHub Pull Request Review API.
+
+    What `merge_duplicate_lines` collapses one or more `Finding`s into — per-agent
+    fields (severity, rule_id, review_comment, anchor, fingerprint) are gone,
+    folded into the rendered `body` text.
+    """
+    path: str
+    line: int
+    side: str
+    body: str
 
 
 # ponytail: splits unified diff into chunks by file boundaries (diff --git)
@@ -156,7 +189,7 @@ def _normalize_reported_line(reported: str) -> str | None:
 def map_comments_to_lines(
     diff_files: list[DiffFile],
     ai_result: AgentReviewResult,
-) -> list[dict]:
+) -> list[Finding]:
     """Map AI lineContent to new-file line numbers for inline comments.
 
     Anchoring uses `line` + `side` rather than a diff `position`. A position is an

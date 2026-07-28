@@ -5,6 +5,8 @@ import time
 import urllib.request
 import urllib.error
 
+from diff_processing.diff_parser import ReviewComment
+
 HTTP_TIMEOUT_SECONDS = 120
 GET_MAX_RETRIES = 3
 RETRY_BACKOFF_BASE_SECONDS = 2.0
@@ -89,7 +91,7 @@ def gh_list_review_comments(repo: str, pr_number: str, github_token: str) -> lis
     return comments
 
 
-def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[dict]) -> None:
+def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[ReviewComment]) -> None:
     """Post inline review comments using the Pull Request Review API."""
     if not comments:
         print("  No comments to post.")

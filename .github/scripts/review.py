@@ -16,7 +16,9 @@ from config import (
     COMMON_PROMPT_FILE, SEVERITY_EMOJI, FINDING_LABEL_SEPARATOR,
 )
 from services.github_service import gh_get_diff, gh_post_review, gh_list_review_comments
-from diff_processing.diff_parser import DiffFile, parse_diff, map_comments_to_lines, split_diff_into_chunks
+from diff_processing.diff_parser import (
+    DiffFile, Finding, parse_diff, map_comments_to_lines, split_diff_into_chunks,
+)
 from diff_processing.comment_filters import (
     ExistingComments, filter_by_min_severity, apply_noise_budget, merge_duplicate_lines,
     compute_fingerprint, index_existing_comments, drop_already_posted,
@@ -32,7 +34,7 @@ class ReviewContext:
     total_agents: int
     diff_files: list[DiffFile]
     user_msg: str
-    existing: ExistingComments
+    comment_index: ExistingComments
 
 
 @dataclass
@@ -41,7 +43,7 @@ class RunConfig:
     positional parameters so adding a new run-wide setting doesn't touch its call site."""
     num_chunks: int
     total_agents: int
-    existing: ExistingComments
+    comment_index: ExistingComments
 
 
 @lru_cache(maxsize=None)
@@ -53,13 +55,25 @@ def load_system_prompt(slug: str) -> str:
     return f"{agent_prompt}\n\n{common_prompt}"
 
 
+def _escape_html_comments(text: str) -> str:
+    """Neutralize `<!--`/`-->` in AI-generated text before it's posted.
+
+    review_comment can quote attacker-controlled diff content verbatim. Left
+    unescaped, that quoted text could contain a forged `<!-- fussy-review fps=... -->`
+    marker, which a later run's `index_existing_comments` would parse back out and
+    use to silently mark a real future finding as already posted (see `_FINGERPRINT_RE`).
+    """
+    return text.replace("<!--", "&lt;!--").replace("-->", "--&gt;")
+
+
 def format_comment_body(severity: str, rule_id: str, review_comment: str, agent_label: str) -> str:
     emoji = SEVERITY_EMOJI.get(severity, "💡")
     rule = f"{rule_id}{FINDING_LABEL_SEPARATOR}" if rule_id and rule_id != "BEYOND" else ""
-    return f"{emoji} **[{agent_label}{FINDING_LABEL_SEPARATOR}{rule}{severity}]** {review_comment}"
+    safe_comment = _escape_html_comments(review_comment)
+    return f"{emoji} **[{agent_label}{FINDING_LABEL_SEPARATOR}{rule}{severity}]** {safe_comment}"
 
 
-def run_agent(i, slug, label, ctx: ReviewContext) -> list[dict] | None:
+def run_agent(i, slug, label, ctx: ReviewContext) -> list[Finding] | None:
     """Run one agent over the chunk and return its findings, or None if the run failed."""
     agent_display = f"{label} (Part {ctx.chunk_idx}/{ctx.num_chunks})" if ctx.num_chunks > 1 else label
 
@@ -89,7 +103,7 @@ def run_agent(i, slug, label, ctx: ReviewContext) -> list[dict] | None:
 
     for comment in kept:
         comment["fingerprint"] = compute_fingerprint(comment["path"], comment["anchor"], label)
-    fresh = drop_already_posted(kept, ctx.existing)
+    fresh = drop_already_posted(kept, ctx.comment_index)
     repeated = len(kept) - len(fresh)
     if repeated:
         print(f"    Skipped {repeated} finding(s) already posted in a previous run.")
@@ -112,7 +126,7 @@ def validate_required_env():
         sys.exit(1)
 
 
-def process_chunk(chunk, chunk_idx, config: RunConfig) -> tuple[int, list[dict]]:
+def process_chunk(chunk, chunk_idx, config: RunConfig) -> tuple[int, list[Finding]]:
     if config.num_chunks > 1:
         print(f"\n==================================================")
         print(f"📦 [Chunk {chunk_idx}/{config.num_chunks}] Size: {len(chunk):,} chars")
@@ -126,7 +140,7 @@ def process_chunk(chunk, chunk_idx, config: RunConfig) -> tuple[int, list[dict]]
         print(f"  Added {len(reference):,} chars of enclosing-scope reference context.")
     user_msg = f"{reference}## DIFF TO REVIEW\n\n```diff\n{chunk}\n```"
     ctx = ReviewContext(
-        chunk_idx, config.num_chunks, config.total_agents, diff_files, user_msg, config.existing,
+        chunk_idx, config.num_chunks, config.total_agents, diff_files, user_msg, config.comment_index,
     )
 
     failures = 0
@@ -150,7 +164,7 @@ def process_chunk(chunk, chunk_idx, config: RunConfig) -> tuple[int, list[dict]]
     return failures, findings
 
 
-def post_findings(findings: list[dict]) -> int:
+def post_findings(findings: list[Finding]) -> int:
     """Merge every agent's findings into a single review so one line never gets one
     comment per agent. Returns 1 if posting failed, 0 otherwise."""
     if not findings:
@@ -186,8 +200,8 @@ def main():
             print(f"⚠️  Failed to fetch existing review comments, proceeding without dedup: {exc}", file=sys.stderr)
             existing_comments = []
     diff_len = len(diff)
-    existing = index_existing_comments(existing_comments)
-    print(f"Found {len(existing_comments)} existing review comment(s) ({len(existing.fingerprints)} fingerprinted) from previous runs.")
+    comment_index = index_existing_comments(existing_comments)
+    print(f"Found {len(existing_comments)} existing review comment(s) ({len(comment_index.fingerprints)} fingerprinted) from previous runs.")
 
     chunks = split_diff_into_chunks(diff, MAX_DIFF_CHARS)
     num_chunks = len(chunks)
@@ -197,7 +211,7 @@ def main():
     else:
         print(f"Loaded diff ({diff_len:,} chars)")
 
-    config = RunConfig(num_chunks, len(AGENTS), existing)
+    config = RunConfig(num_chunks, len(AGENTS), comment_index)
 
     total_failures = 0
     all_findings = []
