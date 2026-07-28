@@ -72,6 +72,58 @@ def format_comment_body(severity: str, rule_id: str, review_comment: str, agent_
     return f"{emoji} **[{agent_label}{FINDING_LABEL_SEPARATOR}{rule}{severity}]** {safe_comment}"
 
 
+def query_agent(slug: str, agent_display: str, ctx: ReviewContext):
+    """Load the agent's system prompt and query Gemini with it. Raises OSError if the
+    prompt file is missing, or whatever exception `gemini()` raises on failure."""
+    system_prompt = load_system_prompt(slug)
+    result = gemini(system_prompt, ctx.user_msg, agent_name=agent_display)
+    print(f"    Got {len(result.reviews)} review(s)")
+    return result
+
+
+def anchor_findings(result, ctx: ReviewContext) -> list[Finding]:
+    """Match each raw finding's lineContent to an added line in the diff, dropping
+    findings that don't anchor to any line."""
+    anchored = map_comments_to_lines(ctx.diff_files, result)
+    unmatched = len(result.reviews) - len(anchored)
+    if unmatched:
+        print(f"    ⚠️  Discarded {unmatched} finding(s): lineContent matched no added line in the diff.")
+    return anchored
+
+
+def filter_findings(anchored: list[Finding]) -> list[Finding]:
+    """Apply the severity floor and per-agent noise budget."""
+    kept = apply_noise_budget(filter_by_min_severity(anchored, MIN_SEVERITY), MAX_COMMENTS_PER_AGENT)
+    dropped = len(anchored) - len(kept)
+    if dropped:
+        print(f"    Dropped {dropped} finding(s) below '{MIN_SEVERITY}' or over the noise budget.")
+    return kept
+
+
+def dedupe_against_posted(
+    kept: list[Finding], comment_index: ExistingComments, label: str, agent_display: str
+) -> list[Finding]:
+    """Fingerprint each finding and drop the ones already posted in a previous run."""
+    for comment in kept:
+        comment["fingerprint"] = compute_fingerprint(comment["path"], comment["anchor"], label)
+    fresh = drop_already_posted(kept, comment_index)
+    repeated = len(kept) - len(fresh)
+    if repeated:
+        print(f"    Skipped {repeated} finding(s) already posted in a previous run.")
+    if not fresh:
+        print(f"    ✅ No new issues reported by {agent_display} agent.")
+    return fresh
+
+
+def format_findings(fresh: list[Finding], label: str) -> list[Finding]:
+    """Render each finding's comment body in place."""
+    for comment in fresh:
+        comment["body"] = format_comment_body(
+            comment["severity"], comment["rule_id"], comment["review_comment"], label
+        )
+    return fresh
+
+
 def run_agent(i, slug, label, ctx: ReviewContext) -> AgentOutcome:
     """Run one agent over the chunk and return its outcome."""
     agent_display = f"{label} (Part {ctx.chunk_idx}/{ctx.num_chunks})" if ctx.num_chunks > 1 else label
@@ -80,41 +132,20 @@ def run_agent(i, slug, label, ctx: ReviewContext) -> AgentOutcome:
     print(f"  🤖 [Rule {i+1}/{ctx.total_agents}] Running agent: {agent_display}")
     print(f"  --------------------------------------------------")
     try:
-        system_prompt = load_system_prompt(slug)
+        result = query_agent(slug, agent_display, ctx)
     except OSError as exc:
         print(f"    ⚠️  [Rule {i+1}/{ctx.total_agents}] Failed to read prompt for '{slug}': {exc}", file=sys.stderr)
         return AgentOutcome(None)
-    try:
-        result = gemini(system_prompt, ctx.user_msg, agent_name=agent_display)
-        print(f"    Got {len(result.reviews)} review(s)")
     except Exception as exc:
         quota_exhausted = is_transient_error(exc)
         reason = "ran out of quota/rate-limit retries across every fallback model" if quota_exhausted else "failed"
         print(f"    ⚠️  [Rule {i+1}/{ctx.total_agents}] {agent_display} agent {reason}: {exc}", file=sys.stderr)
         return AgentOutcome(None, quota_exhausted=quota_exhausted)
 
-    anchored = map_comments_to_lines(ctx.diff_files, result)
-    unmatched = len(result.reviews) - len(anchored)
-    if unmatched:
-        print(f"    ⚠️  Discarded {unmatched} finding(s): lineContent matched no added line in the diff.")
-    kept = apply_noise_budget(filter_by_min_severity(anchored, MIN_SEVERITY), MAX_COMMENTS_PER_AGENT)
-    dropped = len(anchored) - len(kept)
-    if dropped:
-        print(f"    Dropped {dropped} finding(s) below '{MIN_SEVERITY}' or over the noise budget.")
-
-    for comment in kept:
-        comment["fingerprint"] = compute_fingerprint(comment["path"], comment["anchor"], label)
-    fresh = drop_already_posted(kept, ctx.comment_index)
-    repeated = len(kept) - len(fresh)
-    if repeated:
-        print(f"    Skipped {repeated} finding(s) already posted in a previous run.")
-    if not fresh:
-        print(f"    ✅ No new issues reported by {agent_display} agent.")
-
-    for comment in fresh:
-        comment["body"] = format_comment_body(
-            comment["severity"], comment["rule_id"], comment["review_comment"], label
-        )
+    anchored = anchor_findings(result, ctx)
+    kept = filter_findings(anchored)
+    fresh = dedupe_against_posted(kept, ctx.comment_index, label, agent_display)
+    format_findings(fresh, label)
     return AgentOutcome(fresh)
 
 
