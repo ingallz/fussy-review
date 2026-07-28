@@ -18,6 +18,7 @@ jobs:
       - name: Run Self PR Review
         uses: ./
         with:
+          provider: nvidia
           agents: |
             reliability: true
             performance: true
@@ -25,4 +26,4 @@ jobs:
             correctness: true
             readability: true
         env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}

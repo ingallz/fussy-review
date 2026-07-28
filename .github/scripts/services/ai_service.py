@@ -1,25 +1,25 @@
-import os
 import time
 import logging
 import threading
 import concurrent.futures
 from typing import TypeVar
-import google.genai as genai
-import google.genai.types as genai_types
 import tenacity
 from pydantic import BaseModel
-from config import GEMINI_API_KEY, MAX_CONCURRENT_AGENTS, MODEL_HIERARCHY, RPM_LIMITS, TRANSIENT_ERROR_KEYWORDS
+from config import (
+    DEFAULT_MODEL, MAX_CONCURRENT_AGENTS, MODEL_HIERARCHY, REQUEST_TIMEOUT_S,
+    RPM_LIMITS, TRANSIENT_ERROR_KEYWORDS,
+)
 from schemas import AgentReviewResult
+from services.providers import ModelProvider, TransientProviderError
 
 T = TypeVar("T", bound=BaseModel)
 
 _log = logging.getLogger(__name__)
 
-# Start at the top of the hierarchy: deranking only ever moves down it, so a default
-# taken from the middle permanently forfeits every stronger model above it.
-DEFAULT_MODEL = os.environ.get("GEMINI_MODEL", "").strip() or MODEL_HIERARCHY[0]
-REQUEST_TIMEOUT_MS = 120_000  # 2 minutes
-OVERALL_TIMEOUT_S = 600  # safety net for the whole retry+derank sequence, in case the SDK-level timeout never fires
+# Safety net for the whole retry+derank sequence, in case the SDK-level timeout never
+# fires. Derived from the per-request ceiling so a provider with a longer timeout does
+# not get its first attempt cut short by this one.
+OVERALL_TIMEOUT_S = max(600, REQUEST_TIMEOUT_S * 3)
 BACKOFF_BASE_SECONDS = 5.0
 BACKOFF_MULTIPLIER = 2
 # Transient failures on the primary model are common. Retrying it with backoff before
@@ -28,7 +28,7 @@ BACKOFF_MULTIPLIER = 2
 ATTEMPTS_PER_MODEL = 2
 _last_request_time: dict[str, float] = {}
 _rate_limit_lock = threading.Lock()
-# Shared executor for enforcing OVERALL_TIMEOUT_S on the blocking Gemini call;
+# Shared executor for enforcing OVERALL_TIMEOUT_S on the blocking provider call;
 # reused across calls instead of spinning up a new thread per invocation.
 _timeout_executor = concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_AGENTS)
 
@@ -64,33 +64,22 @@ def enforce_rate_limit(model: str):
         time.sleep(wait)
 
 
-_client: genai.Client | None = None
-_client_lock = threading.Lock()
-
-
-def get_client() -> genai.Client:
-    global _client
-    if _client is None:
-        with _client_lock:
-            if _client is None:
-                _client = genai.Client(api_key=GEMINI_API_KEY)
-    return _client
-
-
 def is_transient_error(exc: BaseException) -> bool:
+    if isinstance(exc, TransientProviderError):
+        return True
     msg = str(exc).lower()
     return any(err in msg for err in TRANSIENT_ERROR_KEYWORDS)
 
 
-def gemini(
+def generate_review(
     system_prompt: str,
     user_content: str,
+    provider: ModelProvider,
     agent_name: str = "",
     max_retries: int = 4,
-    client: genai.Client | None = None,
     response_schema: type[T] = AgentReviewResult,
 ) -> T:
-    """Send a request to Gemini, retrying with backoff and deranking
+    """Send a request to `provider`, retrying with backoff and deranking
     to the next model in MODEL_HIERARCHY on transient/rate-limit/not-found errors.
 
     Non-transient errors (e.g. invalid request, auth failure) are raised immediately.
@@ -98,7 +87,6 @@ def gemini(
     model available.
     """
     prefix = f"[{agent_name}] " if agent_name else ""
-    client = client or get_client()
     # ponytail: reset to initial default model for each agent/rule run
     current_model = DEFAULT_MODEL
     attempt_count = 0
@@ -141,22 +129,12 @@ def gemini(
         nonlocal attempt_count
         attempt_count += 1
         enforce_rate_limit(current_model)
-        _log.info(f"{prefix}Sending request using model: {current_model} (attempt {attempt_count})")
-        response = client.models.generate_content(
-            model=current_model,
-            contents=user_content,
-            config=genai_types.GenerateContentConfig(
-                system_instruction=system_prompt,
-                response_mime_type="application/json",
-                response_schema=response_schema,
-                http_options=genai_types.HttpOptions(timeout=REQUEST_TIMEOUT_MS),
-            ),
-        )
-        return response_schema.model_validate_json(response.text)
+        _log.info(f"{prefix}Sending request using {provider.label} model: {current_model} (attempt {attempt_count})")
+        return provider.generate(current_model, system_prompt, user_content, response_schema)
 
     future = _timeout_executor.submit(_attempt)
     try:
         return future.result(timeout=OVERALL_TIMEOUT_S)
     except concurrent.futures.TimeoutError:
-        _log.error(f"{prefix}Gemini call exceeded overall timeout of {OVERALL_TIMEOUT_S}s; aborting.")
+        _log.error(f"{prefix}{provider.label} call exceeded overall timeout of {OVERALL_TIMEOUT_S}s; aborting.")
         raise

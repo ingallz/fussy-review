@@ -1,9 +1,10 @@
-# 🤖 Multi-Agent PR Review with Gemini AI
+# 🤖 Multi-Agent PR Review with Gemini AI or NVIDIA NIM
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](#-license)
 [![Powered by Gemini](https://img.shields.io/badge/Powered%20by-Gemini%20AI-4285F4)](https://aistudio.google.com/)
+[![Powered by NVIDIA NIM](https://img.shields.io/badge/Powered%20by-NVIDIA%20NIM-76B900)](https://build.nvidia.com/)
 
-An automated GitHub Action for Pull Request code reviews powered by **Google Gemini AI** using a **Multi-Agent Architecture (5 Independent AI Reviewers)**.
+An automated GitHub Action for Pull Request code reviews powered by **Google Gemini AI** or **NVIDIA NIM** using a **Multi-Agent Architecture (5 Independent AI Reviewers)**.
 
 Drop it into any repository's workflow and every PR gets an instant, structured review — inline comments, no manual setup beyond an API key.
 
@@ -47,8 +48,13 @@ Drop it into any repository's workflow and every PR gets an instant, structured 
   - Automatically splits large PR diffs into manageable chunks ($\le 35,000$ characters / ~350–400 lines of code) to review 100% of the diff sequentially without losing context or hitting API rate limits.
 
 - 🛡️ **Auto Model Fallback & Reset (Deranking)**:
-  - Automatically deranks to fallback models (`gemini-3.5-flash` → `gemini-2.5-flash` → `gemini-2.5-flash-lite`...) upon encountering API errors or rate limits (`429`).
+  - Automatically deranks to fallback models (`gemini-3.6-flash` → `gemini-3.5-flash` → `gemini-3.5-flash-lite`…, or `z-ai/glm-5.2` → `openai/gpt-oss-120b` → …) upon encountering API errors or rate limits (`429`).
   - Resets back to the primary preferred model for each subsequent agent rule execution.
+
+- 🔌 **Two Interchangeable Model Backends**:
+  - `provider: gemini` (default) talks to Google AI Studio; `provider: nvidia` talks to the OpenAI-compatible endpoint of [NVIDIA Build / NIM](https://build.nvidia.com/) — the same code path serves a self-hosted NIM container via `NVIDIA_BASE_URL`.
+  - Findings are requested as JSON-schema-constrained output on both backends, so the structured contract the agents answer against does not change with the provider.
+  - Every model in the NVIDIA ladder is one that verifiably honours that schema; a model that answers with a fenced block or a reasoning preamble is still recovered instead of losing the agent's whole run.
 
 - 💬 **Direct Line-by-Line Inline Comments**:
   - Posts inline review comments directly onto specific code lines in the GitHub PR **Files changed** tab.
@@ -67,13 +73,14 @@ Each linked PR shows the actual inline comments the agents posted and the chunki
 
 ## 🚀 Setup & Usage Guide
 
-### Step 1: Add `GEMINI_API_KEY` to Repository Secrets
+### Step 1: Add your provider's API key to Repository Secrets
 
-1. Get a free or paid API key from [Google AI Studio](https://aistudio.google.com/).
-2. Navigate to your GitHub Repository → **Settings** → **Secrets and variables** → **Actions**.
-3. Click **New repository secret**:
-   - **Name**: `GEMINI_API_KEY`
-   - **Secret**: Paste your Gemini API key.
+Navigate to your GitHub Repository → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**, then add the key for the backend you want:
+
+| Provider | Secret name | Where to get it |
+| :--- | :--- | :--- |
+| `gemini` (default) | `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/) |
+| `nvidia` | `NVIDIA_API_KEY` | [NVIDIA Build](https://build.nvidia.com/) — an `nvapi-…` key |
 
 ---
 
@@ -115,21 +122,49 @@ jobs:
 
 *Note: `GITHUB_TOKEN` does not need to be set — the action uses the token GitHub automatically provisions for the workflow run. Every input is optional — omit the whole `with:` block to run all 5 agents and post findings of every severity.*
 
+To review through NVIDIA NIM instead, set the `provider` input and pass the matching secret:
+
+```yaml
+      - name: Run Multi-Agent Code Review
+        uses: ingallz/fussy-review@latest
+        with:
+          provider: nvidia
+          model: z-ai/glm-5.2      # optional; omit to start from the strongest model in the ladder
+        env:
+          NVIDIA_API_KEY: ${{ secrets.NVIDIA_API_KEY }}
+```
+
+NVIDIA Build's free tier allows roughly **40 requests per minute** account-wide, and its larger reasoning models take appreciably longer per chunk than Gemini's flash tier — the per-request timeout defaults to 300s for `nvidia` versus 120s for `gemini`.
+
 ---
 
 ## ⚙️ Configuration Reference
 
 | Secret (`env:`) | Required | Description |
 | :--- | :--- | :--- |
-| `GEMINI_API_KEY` | Yes | Google Gemini API key from AI Studio. |
+| `GEMINI_API_KEY` | When `provider: gemini` | Google Gemini API key from AI Studio. |
+| `NVIDIA_API_KEY` | When `provider: nvidia` | NVIDIA Build API key (`nvapi-…`). |
 
 | Input (`with:`) | Required | Default | Description |
 | :--- | :--- | :--- | :--- |
+| `provider` | No | `gemini` | Model backend: `gemini` or `nvidia`. |
+| `model` | No | strongest in ladder | Pin the model to start deranking from, e.g. `gemini-3.6-flash`, `z-ai/glm-5.2`, `openai/gpt-oss-120b`. |
 | `agents` | No | all enabled | One `slug: true\|false` per line to enable/disable individual agents. Valid slugs: `reliability`, `performance`, `maintainability`, `correctness`, `readability`. Omitted agents default to enabled. |
 | `min_severity` | No | `nit` | Lowest severity worth posting: `blocker`, `warning`, or `nit`. Findings below the threshold are discarded before anything is posted. |
 | `max_comments_per_agent` | No | `10` | Hard cap on findings kept per agent per diff chunk, most severe first. |
 | `max_context_chars` | No | `60000` | Budget for the read-only reference context (full source of every scope the diff touches). Set to `0` to disable it. |
 | `max_scope_lines` | No | `150` | A function or class longer than this contributes its name to the reference context but not its body. |
+
+Additional knobs are read straight from the environment (`env:`) and rarely need changing:
+
+| Variable | Default | Description |
+| :--- | :--- | :--- |
+| `NVIDIA_BASE_URL` | `https://integrate.api.nvidia.com/v1` | Point at a self-hosted NIM container instead of NVIDIA Build. |
+| `NVIDIA_MAX_TOKENS` | `16384` | Token cap per response, shared by the answer and (on reasoning models) the thinking before it. |
+| `NVIDIA_TEMPERATURE` | `0.2` | Sampling temperature for the NVIDIA backend. |
+| `REQUEST_TIMEOUT_S` | `120` (gemini) / `300` (nvidia) | Per-request timeout before the attempt is retried or deranked. |
+| `MAX_DIFF_CHARS` | `35000` | Chunk size the PR diff is split into. |
+| `MAX_CONCURRENT_AGENTS` | `3` | Agents queried in parallel per chunk. |
 
 ---
 
@@ -139,16 +174,23 @@ jobs:
 .
 ├── .github/
 │   ├── scripts/
-│   │   ├── ai_service.py         # Gemini API client, retries & model deranking
-│   │   ├── comment_filters.py    # Severity threshold, noise budget & same-line merging
-│   │   ├── config.py             # Environment variables, model hierarchy & severity settings
-│   │   ├── diff_parser.py        # Diff parsing, chunking & line anchoring
-│   │   ├── github_service.py     # GitHub REST API service (Diff & Review comments)
-│   │   ├── reference_context.py  # Full source of every scope the diff touches
+│   │   ├── code_context/
+│   │   │   ├── reference_context.py  # Full source of every scope the diff touches
+│   │   │   ├── scope_resolver.py     # AST lookup of the functions/classes a diff touches
+│   │   │   └── tree_sitter_parsers.py # Per-extension tree-sitter parser factory
+│   │   ├── diff_processing/
+│   │   │   ├── comment_filters.py    # Severity threshold, noise budget & same-line merging
+│   │   │   └── diff_parser.py        # Diff parsing, chunking & line anchoring
+│   │   ├── services/
+│   │   │   ├── providers/
+│   │   │   │   ├── base.py             # Provider contract & retryable-generation error
+│   │   │   │   ├── gemini_provider.py  # Google Gemini backend (google-genai)
+│   │   │   │   └── nvidia_provider.py  # NVIDIA NIM backend (OpenAI-compatible)
+│   │   │   ├── ai_service.py         # Rate limiting, retries & model deranking
+│   │   │   └── github_service.py     # GitHub REST API service (Diff & Review comments)
+│   │   ├── config.py             # Environment variables, model hierarchies & severity settings
 │   │   ├── review.py             # Main entrypoint orchestrating the 5 review agents
-│   │   ├── schemas.py            # Definitive Pydantic schemas for AI outputs
-│   │   ├── scope_resolver.py     # AST lookup of the functions/classes a diff touches
-│   │   └── tree_sitter_parsers.py # Per-extension tree-sitter parser factory
+│   │   └── schemas.py            # Definitive Pydantic schemas for AI outputs
 │   ├── prompts/                # System prompts for the 5 specialized agents
 │   │   ├── _common.md          # Shared context limits, evidence bar & output contract
 │   │   ├── correctness.md
