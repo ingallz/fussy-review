@@ -79,7 +79,7 @@ def query_agent(slug: str, agent_display: str, ctx: ReviewContext):
     """Load the agent's system prompt and query the model with it. Raises OSError if the
     prompt file is missing, or whatever exception `generate_review()` raises on failure."""
     system_prompt = load_system_prompt(slug)
-    result = generate_review(system_prompt, ctx.user_msg, agent_name=agent_display)
+    result = generate_review(system_prompt, ctx.user_msg, PROVIDER, agent_name=agent_display)
     print(f"    Got {len(result.reviews)} review(s)")
     return result
 

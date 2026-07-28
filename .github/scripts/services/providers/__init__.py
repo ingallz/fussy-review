@@ -9,6 +9,24 @@ from .base import ModelProvider, TransientProviderError
 __all__ = ["ModelProvider", "TransientProviderError", "get_provider"]
 
 
+def _load_nvidia() -> ModelProvider:
+    from .nvidia_provider import NvidiaProvider
+    return NvidiaProvider()
+
+
+def _load_gemini() -> ModelProvider:
+    from .gemini_provider import GeminiProvider
+    return GeminiProvider()
+
+
+# Adding a provider only requires a new entry here (and in config.KNOWN_PROVIDERS) —
+# no dispatch logic to edit.
+_PROVIDER_FACTORIES = {
+    "nvidia": _load_nvidia,
+    "gemini": _load_gemini,
+}
+
+
 @lru_cache(maxsize=None)
 def get_provider(name: str = "") -> ModelProvider:
     """Return the backend for `name`, defaulting to `AI_PROVIDER`.
@@ -17,11 +35,10 @@ def get_provider(name: str = "") -> ModelProvider:
     of — the SDK of the provider it actually uses. `name` is already validated by
     `config`, so an unrecognised value can only come from a direct call here.
     """
-    provider_name = (name or AI_PROVIDER).lower()
-    if provider_name == "nvidia":
-        from .nvidia_provider import NvidiaProvider
-        return NvidiaProvider()
-    if provider_name == "gemini":
-        from .gemini_provider import GeminiProvider
-        return GeminiProvider()
-    raise ValueError(f"Unknown AI provider {provider_name!r}.")
+    provider_name = name or AI_PROVIDER
+    normalized_name = provider_name.lower()
+    try:
+        load_provider = _PROVIDER_FACTORIES[normalized_name]
+    except KeyError:
+        raise ValueError(f"Unknown AI provider {normalized_name!r}.") from None
+    return load_provider()

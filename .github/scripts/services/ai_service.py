@@ -10,7 +10,7 @@ from config import (
     RPM_LIMITS, TRANSIENT_ERROR_KEYWORDS,
 )
 from schemas import AgentReviewResult
-from services.providers import ModelProvider, TransientProviderError, get_provider
+from services.providers import ModelProvider, TransientProviderError
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -74,12 +74,12 @@ def is_transient_error(exc: BaseException) -> bool:
 def generate_review(
     system_prompt: str,
     user_content: str,
+    provider: ModelProvider,
     agent_name: str = "",
     max_retries: int = 4,
-    provider: ModelProvider | None = None,
     response_schema: type[T] = AgentReviewResult,
 ) -> T:
-    """Send a request to the configured provider, retrying with backoff and deranking
+    """Send a request to `provider`, retrying with backoff and deranking
     to the next model in MODEL_HIERARCHY on transient/rate-limit/not-found errors.
 
     Non-transient errors (e.g. invalid request, auth failure) are raised immediately.
@@ -87,7 +87,6 @@ def generate_review(
     model available.
     """
     prefix = f"[{agent_name}] " if agent_name else ""
-    provider = provider or get_provider()
     # ponytail: reset to initial default model for each agent/rule run
     current_model = DEFAULT_MODEL
     attempt_count = 0
