@@ -12,12 +12,25 @@ GET_MAX_RETRIES = 3
 RETRY_BACKOFF_BASE_SECONDS = 2.0
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 GITHUB_API_PAGE_SIZE = 100
+GITHUB_API_VERSION = "2022-11-28"
 
 try:
     import certifi
     _ssl_context = ssl.create_default_context(cafile=certifi.where())
 except Exception:
     _ssl_context = None
+
+
+def _gh_headers(accept: str, github_token: str, *, content_type: str = None) -> dict:
+    """Build the standard GitHub API request headers shared across endpoints."""
+    headers = {
+        "Authorization": f"Bearer {github_token}",
+        "Accept": accept,
+        "X-GitHub-Api-Version": GITHUB_API_VERSION,
+    }
+    if content_type:
+        headers["Content-Type"] = content_type
+    return headers
 
 
 def _gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: dict, max_retries: int = 0) -> bytes:
@@ -58,11 +71,11 @@ def _gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: d
 def gh_get_diff(repo: str, pr_number: str, github_token: str) -> str:
     """Fetch PR diff from GitHub REST API."""
     url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}"
-    return _gh_request(url, headers={
-        "Authorization": f"Bearer {github_token}",
-        "Accept": "application/vnd.github.v3.diff",
-        "X-GitHub-Api-Version": "2022-11-28",
-    }, max_retries=GET_MAX_RETRIES).decode()
+    return _gh_request(
+        url,
+        headers=_gh_headers("application/vnd.github.v3.diff", github_token),
+        max_retries=GET_MAX_RETRIES,
+    ).decode()
 
 
 def gh_list_review_comments(repo: str, pr_number: str, github_token: str) -> list[dict]:
@@ -75,11 +88,11 @@ def gh_list_review_comments(repo: str, pr_number: str, github_token: str) -> lis
     page = 1
     while True:
         url = f"https://api.github.com/repos/{repo}/pulls/{pr_number}/comments?per_page={GITHUB_API_PAGE_SIZE}&page={page}"
-        page_comments = json.loads(_gh_request(url, headers={
-            "Authorization": f"Bearer {github_token}",
-            "Accept": "application/vnd.github+json",
-            "X-GitHub-Api-Version": "2022-11-28",
-        }, max_retries=GET_MAX_RETRIES).decode())
+        page_comments = json.loads(_gh_request(
+            url,
+            headers=_gh_headers("application/vnd.github+json", github_token),
+            max_retries=GET_MAX_RETRIES,
+        ).decode())
         if not isinstance(page_comments, list):
             raise RuntimeError(f"Unexpected GitHub API response while listing review comments: {page_comments}")
         if not page_comments:
@@ -99,6 +112,7 @@ def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[
     when there's nothing else to attach it to, e.g. a run where every finding was
     already posted but some agents still failed.
     """
+    comments = comments or []
     if not comments and not summary:
         print("  No comments to post.")
         return
@@ -108,11 +122,12 @@ def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[
         "event": "COMMENT",
         "comments": comments,
     }
-    _gh_request(url, data=json.dumps(body).encode(), method="POST", headers={
-        "Authorization": f"Bearer {github_token}",
-        "Accept": "application/vnd.github+json",
-        "Content-Type": "application/json",
-        "X-GitHub-Api-Version": "2022-11-28",
-    })
-    print(f"  Posted review with {len(comments)} inline comment(s)." + (" (+ summary note)" if summary else ""))
+    _gh_request(
+        url,
+        data=json.dumps(body).encode(),
+        method="POST",
+        headers=_gh_headers("application/vnd.github+json", github_token, content_type="application/json"),
+    )
+    summary_suffix = " (+ summary note)" if summary else ""
+    print(f"  Posted review with {len(comments)} inline comment(s).{summary_suffix}")
 
