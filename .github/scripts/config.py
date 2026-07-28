@@ -18,7 +18,9 @@ from model_catalog import models_for
 
 # --- Provider and credentials ---
 KNOWN_PROVIDERS = ("gemini", "nvidia")
-AI_PROVIDER    = resolve_provider(os.environ.get("AI_PROVIDER", ""), KNOWN_PROVIDERS)
+DEFAULT_PROVIDER = "gemini"
+assert DEFAULT_PROVIDER in KNOWN_PROVIDERS
+AI_PROVIDER    = resolve_provider(os.environ.get("AI_PROVIDER", ""), KNOWN_PROVIDERS, DEFAULT_PROVIDER)
 GEMINI_API_KEY = os.environ.get("GEMINI_API_KEY", "")
 NVIDIA_API_KEY = os.environ.get("NVIDIA_API_KEY", "")
 # Points at NVIDIA Build by default; override to review through a self-hosted NIM container.
@@ -34,7 +36,8 @@ NVIDIA_MAX_TOKENS = int_env("NVIDIA_MAX_TOKENS", 16384)
 GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")
 REPO           = os.environ.get("GITHUB_REPOSITORY", "")
 PR_NUMBER      = os.environ.get("PR_NUMBER", "")
-GITHUB_API_BASE = resolve_github_api_base(os.environ.get("GITHUB_API_BASE", ""))
+DEFAULT_GITHUB_API_BASE = "https://api.github.com"
+GITHUB_API_BASE = resolve_github_api_base(os.environ.get("GITHUB_API_BASE", ""), DEFAULT_GITHUB_API_BASE)
 
 # --- Diff and context budgets ---
 MAX_DIFF_CHARS = int_env("MAX_DIFF_CHARS", 35000)
@@ -47,7 +50,8 @@ MAX_COMMENTS_PER_AGENT = int_env("MAX_COMMENTS_PER_AGENT", 10)
 # the body of any single oversized function; MAX_CONTEXT_CHARS caps the block overall.
 MAX_CONTEXT_CHARS = int_env("MAX_CONTEXT_CHARS", 60000)
 MAX_SCOPE_LINES = int_env("MAX_SCOPE_LINES", 150)
-FUZZY_MATCH_THRESHOLD = resolve_fuzzy_threshold(os.environ.get("FUZZY_MATCH_THRESHOLD", ""))
+DEFAULT_FUZZY_MATCH_THRESHOLD = 0.75
+FUZZY_MATCH_THRESHOLD = resolve_fuzzy_threshold(os.environ.get("FUZZY_MATCH_THRESHOLD", ""), DEFAULT_FUZZY_MATCH_THRESHOLD)
 
 # --- Prompts and agents ---
 PROMPTS_DIR    = Path(__file__).parent.parent / "prompts"

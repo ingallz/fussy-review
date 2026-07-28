@@ -7,6 +7,10 @@ whole review run.
 
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from tree_sitter import Parser
 
 _log = logging.getLogger(__name__)
 
@@ -14,7 +18,7 @@ _log = logging.getLogger(__name__)
 _PARSERS = {}
 
 
-def get_parser_for_file(file_path: str):
+def get_parser_for_file(file_path: str) -> "Parser | None":
     """Return a cached tree-sitter parser for the file's extension, or None."""
     ext = Path(file_path).suffix.lower()
     loader = _LANGUAGE_LOADERS.get(ext)

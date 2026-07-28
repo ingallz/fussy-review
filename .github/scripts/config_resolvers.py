@@ -15,7 +15,7 @@ from env_readers import FALSE_VALUES
 _log = logging.getLogger(__name__)
 
 
-def resolve_provider(raw: str, known_providers: tuple[str, ...], default: str = "gemini") -> str:
+def resolve_provider(raw: str, known_providers: tuple[str, ...], default: str) -> str:
     """Which model backend answers every agent request this run."""
     value = raw.strip().lower()
     if not value:
@@ -26,7 +26,7 @@ def resolve_provider(raw: str, known_providers: tuple[str, ...], default: str = 
     return value
 
 
-def resolve_github_api_base(raw: str, default: str = "https://api.github.com") -> str:
+def resolve_github_api_base(raw: str, default: str) -> str:
     """Points at github.com by default; override for a GitHub Enterprise Server instance
     (e.g. https://github.example.com/api/v3).
 
@@ -42,17 +42,25 @@ def resolve_github_api_base(raw: str, default: str = "https://api.github.com") -
     if not value:
         return default
     parsed = urlsplit(value)
-    if parsed.scheme != "https" or not parsed.netloc or parsed.username or parsed.password:
+    is_https = parsed.scheme == "https"
+    has_host = bool(parsed.netloc)
+    has_userinfo = bool(parsed.username or parsed.password)
+    if not is_https or not has_host or has_userinfo:
         _log.warning(f"Invalid GITHUB_API_BASE {raw!r}; must be an https:// URL with a host and no userinfo. Falling back to {default!r}.")
         return default
     return value
 
 
-def resolve_fuzzy_threshold(raw: str, default: float = 0.75) -> float:
+# Bounds of a valid similarity ratio: above 1 no findings would ever match as
+# duplicates, below 0 every finding would.
+_MIN_SIMILARITY = 0.0
+_MAX_SIMILARITY = 1.0
+
+
+def resolve_fuzzy_threshold(raw: str, default: float) -> float:
     """Text similarity above which two findings are treated as the same underlying
     issue even when nothing else matches (see `comment_filters.is_already_posted`).
-    Must be in [0.0, 1.0]: above 1 no findings would ever match as duplicates,
-    below 0 every finding would.
+    Must be in [`_MIN_SIMILARITY`, `_MAX_SIMILARITY`] (0.0 to 1.0).
     """
     value = raw.strip()
     if not value:
@@ -62,8 +70,8 @@ def resolve_fuzzy_threshold(raw: str, default: float = 0.75) -> float:
     except ValueError:
         _log.warning(f"Invalid float value for FUZZY_MATCH_THRESHOLD: {value!r}; using default {default}.")
         return default
-    if not 0.0 <= parsed <= 1.0:
-        _log.warning(f"FUZZY_MATCH_THRESHOLD {parsed} outside [0.0, 1.0]; using default {default}.")
+    if not _MIN_SIMILARITY <= parsed <= _MAX_SIMILARITY:
+        _log.warning(f"FUZZY_MATCH_THRESHOLD {parsed} outside [{_MIN_SIMILARITY}, {_MAX_SIMILARITY}]; using default {default}.")
         return default
     return parsed
 

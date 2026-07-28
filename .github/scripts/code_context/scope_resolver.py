@@ -4,9 +4,12 @@ import os
 import bisect
 import logging
 from dataclasses import dataclass
-from typing import NamedTuple
+from typing import NamedTuple, TYPE_CHECKING
 
 from code_context.tree_sitter_parsers import get_parser_for_file
+
+if TYPE_CHECKING:
+    from tree_sitter import Node
 
 _log = logging.getLogger(__name__)
 
@@ -134,7 +137,7 @@ class _ScopeContext:
         return _ScopeContext(self.scope_stack + [label], node, self.found_scopes)
 
 
-def _collect_scopes(node, lines, ctx: _ScopeContext):
+def _collect_scopes(node: "Node", lines: list[int], ctx: _ScopeContext) -> None:
     """
     Descend once, partitioning `lines` (sorted) among children as we go, so every
     node in the tree is visited at most once regardless of how many target lines
@@ -165,7 +168,7 @@ def _collect_scopes(node, lines, ctx: _ScopeContext):
         ctx.found_scopes.add(ScopeMatch(" -> ".join(ctx.scope_stack), start_line, end_line))
 
 
-def _scope_span(node) -> tuple[int, int]:
+def _scope_span(node: "Node") -> tuple[int, int]:
     """1-indexed inclusive line span of a scope node, widened over any decorators."""
     start_node = node
     if node.parent is not None and node.parent.type in _DECORATOR_WRAPPER_TYPES:
