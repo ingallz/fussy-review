@@ -31,6 +31,18 @@ def _float_env(name: str, default: float) -> float:
     return _typed_env(name, default, float)
 
 
+_FALSE_VALUES = {"false", "no", "0", "off"}
+
+
+def _bool_env(name: str, default: bool) -> bool:
+    """Read a flag env var. Anything outside `_FALSE_VALUES` counts as enabled, matching
+    how `AGENTS_CONFIG` reads its per-agent toggles."""
+    raw = os.environ.get(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw not in _FALSE_VALUES
+
+
 KNOWN_PROVIDERS = ("gemini", "nvidia")
 
 
@@ -96,7 +108,6 @@ _ALL_AGENTS = [
 ]
 
 _KNOWN_AGENT_SLUGS = {slug for slug, _ in _ALL_AGENTS}
-_FALSE_VALUES = {"false", "no", "0", "off"}
 
 
 def _parse_agents_config(config_content: str) -> dict[str, bool]:
@@ -194,3 +205,7 @@ def _resolve_min_severity(raw: str) -> str:
 
 
 MIN_SEVERITY = _resolve_min_severity(os.environ.get("MIN_SEVERITY", ""))
+
+# Post one extra PR conversation comment holding every finding of the run rendered as a
+# single ready-to-paste prompt for an AI coding agent (see `reporting.fix_prompt`).
+SUMMARIZE_COMMENT = _bool_env("SUMMARIZE_COMMENT", False)

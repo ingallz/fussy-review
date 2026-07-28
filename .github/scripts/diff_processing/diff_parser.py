@@ -16,10 +16,10 @@ COMMENT_SIDE = "RIGHT"
 class Finding(TypedDict):
     """One review agent's comment, anchored to a line in the diff.
 
-    Built by `map_comments_to_lines` with everything but `fingerprint` and `body`;
-    `review.run_agent` fills those in once the comment survives filtering, since
-    each depends on data (the agent label, the rendered header) not yet available
-    at anchoring time.
+    Built by `map_comments_to_lines` with everything but `agent`, `fingerprint` and
+    `body`; `review.run_agent` fills those in once the comment survives filtering,
+    since each depends on data (the agent label, the rendered header) not yet
+    available at anchoring time.
     """
     path: str
     line: int
@@ -28,6 +28,7 @@ class Finding(TypedDict):
     rule_id: str
     review_comment: str
     anchor: str
+    agent: NotRequired[str]
     fingerprint: NotRequired[str]
     body: NotRequired[str]
 

@@ -19,6 +19,7 @@ jobs:
         uses: ./
         with:
           provider: nvidia
+          summarize_comment: true
           agents: |
             reliability: true
             performance: true

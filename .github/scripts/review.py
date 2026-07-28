@@ -14,8 +14,11 @@ from config import (
     PR_NUMBER, REPO, GITHUB_TOKEN, MAX_DIFF_CHARS, AGENTS, PROMPTS_DIR,
     MAX_CONCURRENT_AGENTS, MAX_COMMENTS_PER_AGENT, MIN_SEVERITY,
     COMMON_PROMPT_FILE, SEVERITY_EMOJI, FINDING_LABEL_SEPARATOR, DEFAULT_MODEL,
+    SUMMARIZE_COMMENT,
 )
-from services.github_service import gh_get_diff, gh_post_review, gh_list_review_comments
+from services.github_service import (
+    gh_get_diff, gh_post_review, gh_list_review_comments, gh_post_issue_comment,
+)
 from diff_processing.diff_parser import (
     DiffFile, Finding, parse_diff, map_comments_to_lines, split_diff_into_chunks,
 )
@@ -26,6 +29,7 @@ from diff_processing.comment_filters import (
 from services.ai_service import generate_review, is_transient_error
 from services.providers import get_provider
 from code_context.reference_context import build_reference_context
+from reporting.fix_prompt import build_fix_prompt
 
 PROVIDER = get_provider()
 
@@ -119,8 +123,13 @@ def dedupe_against_posted(
 
 
 def format_findings(fresh: list[Finding], label: str) -> list[Finding]:
-    """Render each finding's comment body in place."""
+    """Render each finding's comment body in place, and record which agent filed it.
+
+    `agent` is kept as a field of its own (not only inside the rendered `body`) so the
+    summary comment can label findings without parsing the header back apart.
+    """
     for comment in fresh:
+        comment["agent"] = label
         comment["body"] = format_comment_body(
             comment["severity"], comment["rule_id"], comment["review_comment"], label
         )
@@ -238,6 +247,21 @@ def post_findings(findings: list[Finding], quota_exhausted: int = 0) -> int:
     return 0
 
 
+def post_summary_comment(findings: list[Finding]) -> None:
+    """Post the run's findings as one ready-to-paste prompt for an AI coding agent.
+
+    Best-effort: the inline review is the product and this comment is a convenience on
+    top of it, so a failure here warns and moves on rather than failing the check.
+    """
+    if not findings:
+        return
+    print(f"\n  Posting fix-it prompt summarising {len(findings)} finding(s)…")
+    try:
+        gh_post_issue_comment(REPO, PR_NUMBER, GITHUB_TOKEN, build_fix_prompt(findings, REPO, PR_NUMBER))
+    except Exception as exc:
+        print(f"  ⚠️  Failed to post the summary comment: {exc}", file=sys.stderr)
+
+
 def main():
     # Without this the modules' warnings — unmatched findings, model deranking,
     # blocked file reads — are discarded and the CI log shows no reason for silence.
@@ -279,6 +303,9 @@ def main():
         all_findings.extend(findings)
 
     total_failures += post_findings(all_findings, total_quota_exhausted)
+
+    if SUMMARIZE_COMMENT:
+        post_summary_comment(all_findings)
 
     if total_failures:
         print(f"\n❌ {total_failures} agent run(s) failed. See warnings above.", file=sys.stderr)
