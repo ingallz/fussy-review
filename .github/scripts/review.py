@@ -188,7 +188,8 @@ def main():
     except Exception as exc:
         print(f"⚠️  Failed to fetch existing review comments, proceeding without dedup: {exc}", file=sys.stderr)
         existing_comments = []
-    existing_fingerprints, existing_texts = index_existing_comments(existing_comments)
+    existing = index_existing_comments(existing_comments)
+    existing_fingerprints, existing_texts = existing.fingerprints, existing.texts_by_path
     print(f"Found {len(existing_comments)} existing review comment(s) ({len(existing_fingerprints)} fingerprinted) from previous runs.")
 
     chunks = split_diff_into_chunks(diff, MAX_DIFF_CHARS)
