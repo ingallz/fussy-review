@@ -171,7 +171,7 @@ Additional knobs are read straight from the environment (`env:`) and rarely need
 | `NVIDIA_TEMPERATURE` | `0.2` | Sampling temperature for the NVIDIA backend. |
 | `REQUEST_TIMEOUT_S` | `120` (gemini) / `300` (nvidia) | Per-request timeout before the attempt is retried or deranked. |
 | `MAX_DIFF_CHARS` | `35000` | Chunk size the PR diff is split into. |
-| `MAX_CONCURRENT_AGENTS` | `3` | Agents queried in parallel per chunk. |
+| `MAX_CONCURRENT_AGENTS` | `5` | Agents queried in parallel per chunk. |
 
 ---
 

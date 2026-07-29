@@ -41,7 +41,7 @@ GITHUB_API_BASE = resolve_github_api_base(os.environ.get("GITHUB_API_BASE", ""),
 
 # --- Diff and context budgets ---
 MAX_DIFF_CHARS = int_env("MAX_DIFF_CHARS", 35000)
-MAX_CONCURRENT_AGENTS = int_env("MAX_CONCURRENT_AGENTS", 3)
+MAX_CONCURRENT_AGENTS = int_env("MAX_CONCURRENT_AGENTS", 5)
 # Noise budget: hard cap on findings kept per agent per chunk, mirroring the cap
 # the prompts ask for so a verbose model cannot flood the pull request anyway.
 MAX_COMMENTS_PER_AGENT = int_env("MAX_COMMENTS_PER_AGENT", 10)
