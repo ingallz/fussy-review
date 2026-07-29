@@ -17,21 +17,6 @@ from .base import LazyClientProvider, T, TransientProviderError
 _THINK_BLOCK = re.compile(r"<(think|thinking|reasoning)>.*?</\1>", re.DOTALL | re.IGNORECASE)
 
 
-def extract_json_object(text: str) -> str:
-    """Return the outermost JSON object in `text`.
-
-    NIM constrains output to the schema through guided decoding, but that support
-    varies by model and release: a model that does not honour it answers with a
-    fenced block or a reasoning preamble wrapped around otherwise valid JSON.
-    Recovering the object costs one scan and saves the whole agent run.
-    """
-    cleaned = _THINK_BLOCK.sub("", text)
-    start, end = cleaned.find("{"), cleaned.rfind("}")
-    if start == -1 or end <= start:
-        raise TransientProviderError(f"response contained no JSON object: {cleaned.strip()[:200]!r}")
-    return cleaned[start:end + 1]
-
-
 def parse_response(response: ChatCompletion, model: str, response_schema: type[T]) -> T:
     """Validate and parse a completed response. Pure aside from raising on bad input,
     so it's testable with a fake `ChatCompletion` instead of mocking the OpenAI client.
@@ -49,6 +34,21 @@ def parse_response(response: ChatCompletion, model: str, response_schema: type[T
     if not content:
         raise TransientProviderError(f"empty response from {model} (finish_reason={choice.finish_reason})")
     return response_schema.model_validate_json(extract_json_object(content))
+
+
+def extract_json_object(text: str) -> str:
+    """Return the outermost JSON object in `text`.
+
+    NIM constrains output to the schema through guided decoding, but that support
+    varies by model and release: a model that does not honour it answers with a
+    fenced block or a reasoning preamble wrapped around otherwise valid JSON.
+    Recovering the object costs one scan and saves the whole agent run.
+    """
+    cleaned = _THINK_BLOCK.sub("", text)
+    start, end = cleaned.find("{"), cleaned.rfind("}")
+    if start == -1 or end <= start:
+        raise TransientProviderError(f"response contained no JSON object: {cleaned.strip()[:200]!r}")
+    return cleaned[start:end + 1]
 
 
 class NvidiaProvider(LazyClientProvider[OpenAI]):

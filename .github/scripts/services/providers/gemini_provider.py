@@ -27,9 +27,6 @@ class GeminiProvider(LazyClientProvider[genai.Client]):
     def __init__(self, api_key: str = GEMINI_API_KEY, client: genai.Client | None = None):
         super().__init__(api_key, client)
 
-    def _build_client(self) -> genai.Client:
-        return genai.Client(api_key=self.api_key)
-
     def generate(self, model: str, system_prompt: str, user_content: str, response_schema: type[T]) -> T:
         response = self._get_client().models.generate_content(
             model=model,
@@ -42,3 +39,6 @@ class GeminiProvider(LazyClientProvider[genai.Client]):
             ),
         )
         return parse_response(response, model, response_schema)
+
+    def _build_client(self) -> genai.Client:
+        return genai.Client(api_key=self.api_key)

@@ -1,3 +1,6 @@
+"""Unified-diff parsing: split a diff into chunks, into files and hunks, and anchor
+each model-reported line back to a line number in the new file."""
+
 import io
 import logging
 import re
@@ -16,10 +19,10 @@ COMMENT_SIDE = "RIGHT"
 class Finding(TypedDict):
     """One review agent's comment, anchored to a line in the diff.
 
-    Built by `map_comments_to_lines` with everything but `fingerprint` and `body`;
-    `review.run_agent` fills those in once the comment survives filtering, since
-    each depends on data (the agent label, the rendered header) not yet available
-    at anchoring time.
+    Built by `map_comments_to_lines` with everything but `agent`, `fingerprint` and
+    `body`; `review.run_agent` fills those in once the comment survives filtering,
+    since each depends on data (the agent label, the rendered header) not yet
+    available at anchoring time.
     """
     path: str
     line: int
@@ -28,6 +31,7 @@ class Finding(TypedDict):
     rule_id: str
     review_comment: str
     anchor: str
+    agent: NotRequired[str]
     fingerprint: NotRequired[str]
     body: NotRequired[str]
 
@@ -43,39 +47,6 @@ class ReviewComment(TypedDict):
     line: int
     side: str
     body: str
-
-
-# ponytail: splits unified diff into chunks by file boundaries (diff --git)
-def split_diff_into_chunks(diff_text: str, max_chars: int) -> list[str]:
-    if max_chars <= 0 or len(diff_text) <= max_chars:
-        return [diff_text]
-
-    file_diffs = []
-    current_file = []
-    for line in io.StringIO(diff_text):
-        if line.startswith("diff --git ") and current_file:
-            file_diffs.append("".join(current_file))
-            current_file = []
-        current_file.append(line)
-    if current_file:
-        file_diffs.append("".join(current_file))
-
-    chunks = []
-    current_chunk = []
-    current_len = 0
-
-    for file_diff in file_diffs:
-        if current_len + len(file_diff) > max_chars and current_chunk:
-            chunks.append("".join(current_chunk))
-            current_chunk = []
-            current_len = 0
-        current_chunk.append(file_diff)
-        current_len += len(file_diff)
-
-    if current_chunk:
-        chunks.append("".join(current_chunk))
-
-    return chunks
 
 
 class DiffHunk:
@@ -118,6 +89,38 @@ class DiffFile:
         return lines
 
 
+def split_diff_into_chunks(diff_text: str, max_chars: int) -> list[str]:
+    if max_chars <= 0 or len(diff_text) <= max_chars:
+        return [diff_text]
+
+    file_diffs = []
+    current_file = []
+    for line in io.StringIO(diff_text):
+        if line.startswith("diff --git ") and current_file:
+            file_diffs.append("".join(current_file))
+            current_file = []
+        current_file.append(line)
+    if current_file:
+        file_diffs.append("".join(current_file))
+
+    chunks = []
+    current_chunk = []
+    current_len = 0
+
+    for file_diff in file_diffs:
+        if current_len + len(file_diff) > max_chars and current_chunk:
+            chunks.append("".join(current_chunk))
+            current_chunk = []
+            current_len = 0
+        current_chunk.append(file_diff)
+        current_len += len(file_diff)
+
+    if current_chunk:
+        chunks.append("".join(current_chunk))
+
+    return chunks
+
+
 def parse_diff(diff_text: str) -> list[DiffFile]:
     """Parse unified diff into files and hunks."""
     files = []
@@ -155,37 +158,6 @@ def parse_diff(diff_text: str) -> list[DiffFile]:
     return files
 
 
-def _normalize_code(text: str) -> str:
-    """Collapse whitespace so a quoted line matches regardless of indentation."""
-    return re.sub(r"\s+", " ", text.strip())
-
-
-def _normalize_reported_line(reported: str) -> str | None:
-    """Normalize a model-reported line for lookup, or None if it is not commentable.
-
-    The contract asks for the diff line verbatim including its leading `+`, but a
-    model that has just read the same code in the reference context often quotes the
-    bare source line instead. Both forms are accepted; a line explicitly marked as
-    removed is not, since deleted code cannot carry a comment.
-    """
-    if not reported:
-        return None
-    if reported.startswith("-"):
-        return None
-    if reported.startswith("+"):
-        reported = reported[1:]
-    else:
-        # A model occasionally prepends stray whitespace before the `+` marker.
-        # Only `+` gets this leniency: bare source lines legitimately start with
-        # `-` after their own indentation (YAML list items, `--flag`, negative
-        # numbers), so stripping before checking for `-` would misclassify them
-        # as removed, as it did before this fix.
-        stripped = reported.strip()
-        if stripped.startswith("+"):
-            reported = stripped[1:]
-    return _normalize_code(reported) or None
-
-
 def map_comments_to_lines(
     diff_files: list[DiffFile],
     ai_result: AgentReviewResult,
@@ -205,7 +177,10 @@ def map_comments_to_lines(
             if normalized:
                 line_map.setdefault(normalized, []).append((diff_file.path, line_number))
 
-    # ponytail: track used indices per normalized line string to avoid anchor collisions
+    # The same normalized line can appear more than once in the diff (duplicated
+    # boilerplate, repeated calls); this tracks how many matches for it are already
+    # claimed so repeated findings advance to the next occurrence instead of all
+    # anchoring to the first one.
     used_indices: dict[str, int] = {}
 
     for review in ai_result.reviews:
@@ -232,3 +207,39 @@ def map_comments_to_lines(
         })
 
     return comments
+
+
+def _normalize_code(text: str) -> str:
+    """Collapse whitespace so a quoted line matches regardless of indentation."""
+    return re.sub(r"\s+", " ", text.strip())
+
+
+def _is_commentable(reported: str) -> bool:
+    """Whether a reported line could anchor to an added line at all.
+
+    Checked against the raw, unstripped string: bare source lines legitimately start
+    with `-` after their own indentation (YAML list items, `--flag`, negative numbers),
+    so stripping before this check would misclassify them as removed.
+    """
+    return bool(reported) and not reported.startswith("-")
+
+
+def _strip_added_marker(reported: str) -> str:
+    """Strip a leading `+` diff marker, tolerating stray whitespace before it.
+
+    The contract asks for the diff line verbatim including its leading `+`, but a
+    model that has just read the same code in the reference context often quotes the
+    bare source line instead — both forms are accepted. Only `+` gets the leniency of
+    stripping surrounding whitespace first; see `_is_commentable` for why `-` doesn't.
+    """
+    if reported.startswith("+"):
+        return reported[1:]
+    stripped = reported.strip()
+    return stripped[1:] if stripped.startswith("+") else reported
+
+
+def _normalize_reported_line(reported: str) -> str | None:
+    """Normalize a model-reported line for lookup, or None if it is not commentable."""
+    if not _is_commentable(reported):
+        return None
+    return _normalize_code(_strip_added_marker(reported)) or None

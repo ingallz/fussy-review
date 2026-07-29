@@ -65,12 +65,18 @@ _SEGMENT_RE = re.compile(
 )
 
 
-def severity_rank(severity: str) -> int:
-    """Sort key: 0 is the most severe. Unrecognised values sort last."""
-    try:
-        return SEVERITY_ORDER.index(severity)
-    except ValueError:
-        return _UNKNOWN_SEVERITY_RANK
+@dataclass
+class ExistingComments:
+    """Lookup used to drop findings already posted in a previous run.
+
+    `fingerprints` catches exact repeats via the marker `merge_duplicate_lines`
+    embeds. `texts_by_path` is a fallback for comments posted before this marker
+    existed, or for a finding the model reworded enough that its anchor no longer
+    matches — it holds each previously rendered finding's plain text, per file,
+    for a fuzzy-match pass.
+    """
+    fingerprints: set[str]
+    texts_by_path: dict[str, list[str]]
 
 
 def filter_by_min_severity(comments: list[Finding], min_severity: str) -> list[Finding]:
@@ -84,6 +90,47 @@ def apply_noise_budget(comments: list[Finding], max_comments: int) -> list[Findi
         return comments
     ranked = sorted(comments, key=lambda c: severity_rank(c.get("severity", "warning")))
     return ranked[:max_comments]
+
+
+def compute_fingerprint(path: str, anchor: str, agent_label: str) -> str:
+    """Stable id for "same agent, same line" across runs, independent of wording.
+
+    Keyed on the anchor (normalized line content) rather than the line number,
+    since the line number shifts with every commit but the code it points at
+    usually doesn't. Rule id and severity are deliberately excluded: a model that
+    reclassifies the same issue between runs (warning -> blocker, BEYOND -> a
+    real rule id) should still be recognized as a repeat.
+    """
+    digest = hashlib.sha256(f"{path}|{anchor}|{agent_label}".encode()).hexdigest()
+    return digest[:_FINGERPRINT_HASH_LENGTH]
+
+
+def index_existing_comments(existing: list[dict]) -> ExistingComments:
+    """Parse previously-posted comment bodies into the lookup `is_already_posted` checks.
+
+    Splits each rendered comment (which may hold several merged findings, see
+    `merge_duplicate_lines`) back into fingerprints and per-finding text via `_SEGMENT_RE`.
+    Comments not authored by `_BOT_LOGIN` are ignored entirely, since anyone who can
+    comment on the PR could otherwise plant a fingerprint or fake finding text.
+    """
+    fingerprints: set[str] = set()
+    texts_by_path: dict[str, list[str]] = {}
+    for comment in existing:
+        if (comment.get("user") or {}).get("login") != _BOT_LOGIN:
+            continue
+        body = comment.get("body", "")
+        path = comment.get("path", "")
+        match = _FINGERPRINT_RE.search(body)
+        if match:
+            fingerprints.update(match.group(1).split(","))
+        for segment in _SEGMENT_RE.finditer(body):
+            texts_by_path.setdefault(path, []).append(segment.group("text").strip())
+    return ExistingComments(fingerprints, texts_by_path)
+
+
+def drop_already_posted(comments: list[Finding], existing: ExistingComments) -> list[Finding]:
+    """Filter out findings a previous action run already posted on this PR."""
+    return [c for c in comments if not is_already_posted(c, existing)]
 
 
 def merge_duplicate_lines(comments: list[Finding]) -> list[ReviewComment]:
@@ -133,54 +180,12 @@ def escape_html_comments(text: str) -> str:
     return text.replace("<!--", "&lt;!--").replace("-->", "--&gt;")
 
 
-def compute_fingerprint(path: str, anchor: str, agent_label: str) -> str:
-    """Stable id for "same agent, same line" across runs, independent of wording.
-
-    Keyed on the anchor (normalized line content) rather than the line number,
-    since the line number shifts with every commit but the code it points at
-    usually doesn't. Rule id and severity are deliberately excluded: a model that
-    reclassifies the same issue between runs (warning -> blocker, BEYOND -> a
-    real rule id) should still be recognized as a repeat.
-    """
-    digest = hashlib.sha256(f"{path}|{anchor}|{agent_label}".encode()).hexdigest()
-    return digest[:_FINGERPRINT_HASH_LENGTH]
-
-
-@dataclass
-class ExistingComments:
-    """Lookup used to drop findings already posted in a previous run.
-
-    `fingerprints` catches exact repeats via the marker `merge_duplicate_lines`
-    embeds. `texts_by_path` is a fallback for comments posted before this marker
-    existed, or for a finding the model reworded enough that its anchor no longer
-    matches — it holds each previously rendered finding's plain text, per file,
-    for a fuzzy-match pass.
-    """
-    fingerprints: set[str]
-    texts_by_path: dict[str, list[str]]
-
-
-def index_existing_comments(existing: list[dict]) -> ExistingComments:
-    """Parse previously-posted comment bodies into the lookup `is_already_posted` checks.
-
-    Splits each rendered comment (which may hold several merged findings, see
-    `merge_duplicate_lines`) back into fingerprints and per-finding text via `_SEGMENT_RE`.
-    Comments not authored by `_BOT_LOGIN` are ignored entirely, since anyone who can
-    comment on the PR could otherwise plant a fingerprint or fake finding text.
-    """
-    fingerprints: set[str] = set()
-    texts_by_path: dict[str, list[str]] = {}
-    for comment in existing:
-        if (comment.get("user") or {}).get("login") != _BOT_LOGIN:
-            continue
-        body = comment.get("body", "")
-        path = comment.get("path", "")
-        match = _FINGERPRINT_RE.search(body)
-        if match:
-            fingerprints.update(match.group(1).split(","))
-        for segment in _SEGMENT_RE.finditer(body):
-            texts_by_path.setdefault(path, []).append(segment.group("text").strip())
-    return ExistingComments(fingerprints, texts_by_path)
+def severity_rank(severity: str) -> int:
+    """Sort key: 0 is the most severe. Unrecognised values sort last."""
+    try:
+        return SEVERITY_ORDER.index(severity)
+    except ValueError:
+        return _UNKNOWN_SEVERITY_RANK
 
 
 def is_already_posted(comment: Finding, existing: ExistingComments) -> bool:
@@ -206,8 +211,3 @@ def is_already_posted(comment: Finding, existing: ExistingComments) -> bool:
         if matcher.ratio() >= FUZZY_MATCH_THRESHOLD:
             return True
     return False
-
-
-def drop_already_posted(comments: list[Finding], existing: ExistingComments) -> list[Finding]:
-    """Filter out findings a previous action run already posted on this PR."""
-    return [c for c in comments if not is_already_posted(c, existing)]

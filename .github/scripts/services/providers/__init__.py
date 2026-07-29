@@ -9,24 +9,6 @@ from .base import ModelProvider, TransientProviderError
 __all__ = ["ModelProvider", "TransientProviderError", "get_provider"]
 
 
-def _load_nvidia() -> ModelProvider:
-    from .nvidia_provider import NvidiaProvider
-    return NvidiaProvider()
-
-
-def _load_gemini() -> ModelProvider:
-    from .gemini_provider import GeminiProvider
-    return GeminiProvider()
-
-
-# Adding a provider only requires a new entry here (and in config.KNOWN_PROVIDERS) —
-# no dispatch logic to edit.
-_PROVIDER_FACTORIES = {
-    "nvidia": _load_nvidia,
-    "gemini": _load_gemini,
-}
-
-
 @lru_cache(maxsize=None)
 def get_provider(name: str = "") -> ModelProvider:
     """Return the backend for `name`, defaulting to `AI_PROVIDER`.
@@ -42,3 +24,22 @@ def get_provider(name: str = "") -> ModelProvider:
     except KeyError:
         raise ValueError(f"Unknown AI provider {normalized_name!r}.") from None
     return load_provider()
+
+
+def _load_nvidia() -> ModelProvider:
+    from .nvidia_provider import NvidiaProvider
+    return NvidiaProvider()
+
+
+def _load_gemini() -> ModelProvider:
+    from .gemini_provider import GeminiProvider
+    return GeminiProvider()
+
+
+# Adding a provider only requires a new entry here (and in config.KNOWN_PROVIDERS) —
+# no dispatch logic to edit. Lives beside the factories it names rather than in the
+# constants block, since naming a function requires that function to already exist.
+_PROVIDER_FACTORIES = {
+    "nvidia": _load_nvidia,
+    "gemini": _load_gemini,
+}

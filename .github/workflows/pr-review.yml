@@ -19,6 +19,7 @@ jobs:
         uses: ./
         with:
           provider: nvidia
+          post_fix_prompt: true
           agents: |
             reliability: true
             performance: true
