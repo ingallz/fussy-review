@@ -1,14 +1,20 @@
 """Unified-diff parsing: split a diff into chunks, into files and hunks, and anchor
 each model-reported line back to a line number in the new file."""
 
+import difflib
 import io
 import logging
 import re
 from typing import NotRequired, TypedDict
 
+from config import FUZZY_MATCH_THRESHOLD
 from schemas import AgentReviewResult
 
 _log = logging.getLogger(__name__)
+
+# Below this length a fuzzy match is more likely a coincidental hit on common
+# boilerplate ("return null;", "}") than a real paraphrase of the same line.
+_FUZZY_MIN_LEN = 8
 
 NEW_FILE_PATH_PREFIX = "+++ b/"
 
@@ -171,31 +177,40 @@ def map_comments_to_lines(
     """
     comments = []
     line_map: dict[str, list[tuple[str, int]]] = {}
+    all_lines: list[tuple[str, str, int]] = []
     for diff_file in diff_files:
         for line_number, raw_line in diff_file.iter_added_lines():
             normalized = _normalize_code(raw_line[1:])
             if normalized:
                 line_map.setdefault(normalized, []).append((diff_file.path, line_number))
+                all_lines.append((normalized, diff_file.path, line_number))
 
     # The same normalized line can appear more than once in the diff (duplicated
     # boilerplate, repeated calls); this tracks how many matches for it are already
     # claimed so repeated findings advance to the next occurrence instead of all
     # anchoring to the first one.
     used_indices: dict[str, int] = {}
+    claimed: set[tuple[str, int]] = set()
 
     for review in ai_result.reviews:
         normalized = _normalize_reported_line(review.line_content)
         if not normalized:
             continue
+
         matches = line_map.get(normalized, [])
-        if not matches:
-            _log.warning(f"  Skipping unmatched line: {review.line_content[:60]}")
-            continue
+        if matches:
+            idx = used_indices.get(normalized, 0)
+            file_path, line_number = matches[min(idx, len(matches) - 1)]
+            used_indices[normalized] = idx + 1
+        else:
+            fuzzy = _find_fuzzy_match(normalized, all_lines, claimed)
+            if not fuzzy:
+                _log.warning(f"  Skipping unmatched line: {review.line_content[:60]}")
+                continue
+            file_path, line_number = fuzzy
+            _log.debug(f"  Fuzzy-matched line: {review.line_content[:60]} -> {file_path}:{line_number}")
 
-        idx = used_indices.get(normalized, 0)
-        file_path, line_number = matches[min(idx, len(matches) - 1)]
-        used_indices[normalized] = idx + 1
-
+        claimed.add((file_path, line_number))
         comments.append({
             "path": file_path,
             "line": line_number,
@@ -207,6 +222,40 @@ def map_comments_to_lines(
         })
 
     return comments
+
+
+def _find_fuzzy_match(
+    normalized: str, all_lines: list[tuple[str, str, int]], claimed: set[tuple[str, int]],
+) -> tuple[str, int] | None:
+    """Fall back to text similarity when a reported line isn't an exact match.
+
+    Models sometimes paraphrase a quoted line despite being told to copy it
+    verbatim (reflowed whitespace, a dropped trailing comment, a tweaked string
+    literal) — discarding the finding outright loses a real issue over a wording
+    slip. `real_quick_ratio`/`quick_ratio` are cheap upper bounds that prune most
+    non-matches before the O(N*M) `ratio()` comparison runs, same as the dedup
+    fuzzy pass in `comment_filters.is_already_posted`. Already-claimed lines are
+    skipped so one paraphrased finding can't steal the anchor another finding
+    already matched exactly.
+    """
+    if len(normalized) < _FUZZY_MIN_LEN:
+        return None
+
+    best: tuple[str, int] | None = None
+    best_ratio = FUZZY_MATCH_THRESHOLD
+    matcher = difflib.SequenceMatcher(None, normalized)
+    for candidate, path, line_number in all_lines:
+        if (path, line_number) in claimed:
+            continue
+        matcher.set_seq2(candidate)
+        if matcher.real_quick_ratio() < best_ratio or matcher.quick_ratio() < best_ratio:
+            continue
+        ratio = matcher.ratio()
+        if ratio >= best_ratio:
+            best_ratio = ratio
+            best = (path, line_number)
+
+    return best
 
 
 def _normalize_code(text: str) -> str:
