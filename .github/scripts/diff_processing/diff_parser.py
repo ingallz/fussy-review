@@ -1,11 +1,13 @@
 """Unified-diff parsing: split a diff into chunks, into files and hunks, and anchor
 each model-reported line back to a line number in the new file."""
 
+import difflib
 import io
 import logging
 import re
-from typing import NotRequired, TypedDict
+from typing import NamedTuple, NotRequired, TypedDict
 
+from config import FUZZY_MATCH_MIN_LENGTH, FUZZY_MATCH_THRESHOLD
 from schemas import AgentReviewResult
 
 _log = logging.getLogger(__name__)
@@ -14,6 +16,24 @@ NEW_FILE_PATH_PREFIX = "+++ b/"
 
 # Only added lines may be commented on, so every anchor lands in the new file.
 COMMENT_SIDE = "RIGHT"
+
+
+class LineAnchor(NamedTuple):
+    """A file + line-number pair identifying one added line in the diff.
+
+    Named (rather than a bare tuple) so `line_map`, `claimed` and comment
+    construction can't silently transpose `path` and `line_number`.
+    """
+    path: str
+    line_number: int
+
+
+class AddedLine(NamedTuple):
+    """One added line as a fuzzy-match candidate: its normalized text plus the
+    anchor it maps back to."""
+    normalized: str
+    path: str
+    line_number: int
 
 
 class Finding(TypedDict):
@@ -170,35 +190,35 @@ def map_comments_to_lines(
     `side` is always the new file.
     """
     comments = []
-    line_map: dict[str, list[tuple[str, int]]] = {}
+    line_map: dict[str, list[LineAnchor]] = {}
     for diff_file in diff_files:
         for line_number, raw_line in diff_file.iter_added_lines():
             normalized = _normalize_code(raw_line[1:])
             if normalized:
-                line_map.setdefault(normalized, []).append((diff_file.path, line_number))
+                line_map.setdefault(normalized, []).append(LineAnchor(diff_file.path, line_number))
+    fuzzy_index = _index_by_length(line_map)
 
     # The same normalized line can appear more than once in the diff (duplicated
     # boilerplate, repeated calls); this tracks how many matches for it are already
     # claimed so repeated findings advance to the next occurrence instead of all
     # anchoring to the first one.
     used_indices: dict[str, int] = {}
+    claimed: set[LineAnchor] = set()
 
     for review in ai_result.reviews:
         normalized = _normalize_reported_line(review.line_content)
         if not normalized:
             continue
-        matches = line_map.get(normalized, [])
-        if not matches:
+
+        anchor = _resolve_anchor(normalized, review.line_content, line_map, fuzzy_index, used_indices, claimed)
+        if not anchor:
             _log.warning(f"  Skipping unmatched line: {review.line_content[:60]}")
             continue
 
-        idx = used_indices.get(normalized, 0)
-        file_path, line_number = matches[min(idx, len(matches) - 1)]
-        used_indices[normalized] = idx + 1
-
+        claimed.add(anchor)
         comments.append({
-            "path": file_path,
-            "line": line_number,
+            "path": anchor.path,
+            "line": anchor.line_number,
             "side": COMMENT_SIDE,
             "severity": review.severity,
             "rule_id": review.rule_id,
@@ -207,6 +227,120 @@ def map_comments_to_lines(
         })
 
     return comments
+
+
+def _resolve_anchor(
+    normalized: str,
+    reported: str,
+    line_map: dict[str, list[LineAnchor]],
+    fuzzy_index: dict[int, list[AddedLine]],
+    used_indices: dict[str, int],
+    claimed: set[LineAnchor],
+) -> LineAnchor | None:
+    """Resolve one reported line to an anchor: an exact `line_map` hit first, falling
+    back to `_find_fuzzy_match` when the model paraphrased the line instead of
+    quoting it verbatim. Keeps `map_comments_to_lines`'s loop a flat "try exact,
+    else fuzzy, else skip" instead of interleaving both lookups with its own logic.
+    """
+    matches = line_map.get(normalized, [])
+    if matches:
+        idx = used_indices.get(normalized, 0)
+        used_indices[normalized] = idx + 1
+        return matches[min(idx, len(matches) - 1)]
+
+    anchor = _find_fuzzy_match(normalized, fuzzy_index, claimed)
+    if anchor:
+        _log.debug(f"  Fuzzy-matched line: {reported[:60]} -> {anchor.path}:{anchor.line_number}")
+    return anchor
+
+
+def _index_by_length(line_map: dict[str, list[LineAnchor]]) -> dict[int, list[AddedLine]]:
+    """Bucket every added line by its normalized length, derived from `line_map` so
+    the two can never drift out of sync with each other.
+
+    `_find_fuzzy_match` uses the bucket keys to skip whole groups of candidates
+    whose length makes clearing `FUZZY_MATCH_THRESHOLD` mathematically impossible,
+    instead of running `SequenceMatcher` against every added line in the diff.
+    """
+    index: dict[int, list[AddedLine]] = {}
+    for normalized, anchors in line_map.items():
+        for anchor in anchors:
+            index.setdefault(len(normalized), []).append(AddedLine(normalized, anchor.path, anchor.line_number))
+    return index
+
+
+def _find_fuzzy_match(
+    normalized: str, fuzzy_index: dict[int, list[AddedLine]], claimed: set[LineAnchor],
+) -> LineAnchor | None:
+    """Fall back to text similarity when a reported line isn't an exact match.
+
+    Models sometimes paraphrase a quoted line despite being told to copy it
+    verbatim (reflowed whitespace, a dropped trailing comment, a tweaked string
+    literal) — discarding the finding outright loses a real issue over a wording
+    slip. `real_quick_ratio`/`quick_ratio` are cheap upper bounds that prune most
+    non-matches before the O(N*M) `ratio()` comparison runs, same as the dedup
+    fuzzy pass in `comment_filters.is_already_posted`. Already-claimed lines are
+    skipped so one paraphrased finding can't steal the anchor another finding
+    already matched exactly.
+
+    Candidates shorter than `FUZZY_MATCH_MIN_LENGTH` are skipped unconditionally —
+    below that length a match is more likely a coincidental hit on common
+    boilerplate ("return null;", "}") than a real paraphrase, regardless of how long
+    `normalized` (the reported line) itself is: a model paraphrasing a long added
+    line down to a short fragment should still find it, but a short added line
+    should never anchor a fuzzy match even if `normalized` is just as short.
+
+    Tracks the best-scoring candidate across every bucket rather than returning on
+    first threshold-clearing hit, so the result doesn't depend on dict iteration
+    order — except once a perfect match (ratio 1.0) is found, since nothing can
+    ever outscore it and continuing to scan would be pure waste.
+    """
+    best: LineAnchor | None = None
+    best_ratio = 0.0
+    matcher = difflib.SequenceMatcher(None, normalized)
+    for candidate in _iter_fuzzy_candidates(fuzzy_index, len(normalized)):
+        anchor = LineAnchor(candidate.path, candidate.line_number)
+        if anchor in claimed:
+            continue
+        matcher.set_seq2(candidate.normalized)
+        upper_bound = max(matcher.real_quick_ratio(), matcher.quick_ratio())
+        # `<=` (not `<`) against best_ratio: a candidate whose upper bound only
+        # ties the current best can, by definition, never score strictly higher,
+        # so computing its true ratio below would be wasted work.
+        if upper_bound < FUZZY_MATCH_THRESHOLD or upper_bound <= best_ratio:
+            continue
+        ratio = matcher.ratio()
+        if ratio > best_ratio:
+            best_ratio = ratio
+            best = anchor
+            if best_ratio >= 1.0:
+                break
+
+    return best if best_ratio >= FUZZY_MATCH_THRESHOLD else None
+
+
+def _iter_fuzzy_candidates(fuzzy_index: dict[int, list[AddedLine]], reported_length: int):
+    """Yield candidates from buckets whose length could mathematically clear
+    `FUZZY_MATCH_THRESHOLD` against a reported line of `reported_length`, skipping
+    the rest without ever constructing a `SequenceMatcher` for them.
+    """
+    for length, candidates in fuzzy_index.items():
+        if length < FUZZY_MATCH_MIN_LENGTH:
+            continue
+        if _max_possible_ratio(reported_length, length) < FUZZY_MATCH_THRESHOLD:
+            continue
+        yield from candidates
+
+
+def _max_possible_ratio(len_a: int, len_b: int) -> float:
+    """Upper bound on `SequenceMatcher(a, b).ratio()` given only the two lengths.
+
+    `ratio()` is defined as 2*M/T where T is the combined length and M (matching
+    characters) can be at most min(len_a, len_b) — so no pair of strings with these
+    lengths can ever score above this bound, regardless of content.
+    """
+    total = len_a + len_b
+    return 2 * min(len_a, len_b) / total if total else 0.0
 
 
 def _normalize_code(text: str) -> str:
