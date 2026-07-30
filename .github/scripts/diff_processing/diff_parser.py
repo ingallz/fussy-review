@@ -210,17 +210,10 @@ def map_comments_to_lines(
         if not normalized:
             continue
 
-        matches = line_map.get(normalized, [])
-        if matches:
-            idx = used_indices.get(normalized, 0)
-            anchor = matches[min(idx, len(matches) - 1)]
-            used_indices[normalized] = idx + 1
-        else:
-            anchor = _find_fuzzy_match(normalized, fuzzy_index, claimed)
-            if not anchor:
-                _log.warning(f"  Skipping unmatched line: {review.line_content[:60]}")
-                continue
-            _log.debug(f"  Fuzzy-matched line: {review.line_content[:60]} -> {anchor.path}:{anchor.line_number}")
+        anchor = _resolve_anchor(normalized, review.line_content, line_map, fuzzy_index, used_indices, claimed)
+        if not anchor:
+            _log.warning(f"  Skipping unmatched line: {review.line_content[:60]}")
+            continue
 
         claimed.add(anchor)
         comments.append({
@@ -234,6 +227,31 @@ def map_comments_to_lines(
         })
 
     return comments
+
+
+def _resolve_anchor(
+    normalized: str,
+    reported: str,
+    line_map: dict[str, list[LineAnchor]],
+    fuzzy_index: dict[int, list[AddedLine]],
+    used_indices: dict[str, int],
+    claimed: set[LineAnchor],
+) -> LineAnchor | None:
+    """Resolve one reported line to an anchor: an exact `line_map` hit first, falling
+    back to `_find_fuzzy_match` when the model paraphrased the line instead of
+    quoting it verbatim. Keeps `map_comments_to_lines`'s loop a flat "try exact,
+    else fuzzy, else skip" instead of interleaving both lookups with its own logic.
+    """
+    matches = line_map.get(normalized, [])
+    if matches:
+        idx = used_indices.get(normalized, 0)
+        used_indices[normalized] = idx + 1
+        return matches[min(idx, len(matches) - 1)]
+
+    anchor = _find_fuzzy_match(normalized, fuzzy_index, claimed)
+    if anchor:
+        _log.debug(f"  Fuzzy-matched line: {reported[:60]} -> {anchor.path}:{anchor.line_number}")
+    return anchor
 
 
 def _index_by_length(line_map: dict[str, list[LineAnchor]]) -> dict[int, list[AddedLine]]:
@@ -251,17 +269,6 @@ def _index_by_length(line_map: dict[str, list[LineAnchor]]) -> dict[int, list[Ad
     return index
 
 
-def _max_possible_ratio(len_a: int, len_b: int) -> float:
-    """Upper bound on `SequenceMatcher(a, b).ratio()` given only the two lengths.
-
-    `ratio()` is defined as 2*M/T where T is the combined length and M (matching
-    characters) can be at most min(len_a, len_b) — so no pair of strings with these
-    lengths can ever score above this bound, regardless of content.
-    """
-    total = len_a + len_b
-    return 2 * min(len_a, len_b) / total if total else 0.0
-
-
 def _find_fuzzy_match(
     normalized: str, fuzzy_index: dict[int, list[AddedLine]], claimed: set[LineAnchor],
 ) -> LineAnchor | None:
@@ -276,34 +283,64 @@ def _find_fuzzy_match(
     skipped so one paraphrased finding can't steal the anchor another finding
     already matched exactly.
 
-    Candidates shorter than `FUZZY_MATCH_MIN_LENGTH` are skipped — below that length
-    a match is more likely a coincidental hit on common boilerplate ("return null;",
-    "}") than a real paraphrase, so a caller can get `None` back even though
-    `normalized` itself may be short (a model paraphrasing a long added line down to
-    a short fragment should still find it).
+    Candidates shorter than `FUZZY_MATCH_MIN_LENGTH` are skipped unconditionally —
+    below that length a match is more likely a coincidental hit on common
+    boilerplate ("return null;", "}") than a real paraphrase, regardless of how long
+    `normalized` (the reported line) itself is: a model paraphrasing a long added
+    line down to a short fragment should still find it, but a short added line
+    should never anchor a fuzzy match even if `normalized` is just as short.
+
+    Tracks the best-scoring candidate across every bucket rather than returning on
+    first threshold-clearing hit, so the result doesn't depend on dict iteration
+    order — except once a perfect match (ratio 1.0) is found, since nothing can
+    ever outscore it and continuing to scan would be pure waste.
     """
     best: LineAnchor | None = None
     best_ratio = 0.0
     matcher = difflib.SequenceMatcher(None, normalized)
+    for candidate in _iter_fuzzy_candidates(fuzzy_index, len(normalized)):
+        anchor = LineAnchor(candidate.path, candidate.line_number)
+        if anchor in claimed:
+            continue
+        matcher.set_seq2(candidate.normalized)
+        upper_bound = max(matcher.real_quick_ratio(), matcher.quick_ratio())
+        # `<=` (not `<`) against best_ratio: a candidate whose upper bound only
+        # ties the current best can, by definition, never score strictly higher,
+        # so computing its true ratio below would be wasted work.
+        if upper_bound < FUZZY_MATCH_THRESHOLD or upper_bound <= best_ratio:
+            continue
+        ratio = matcher.ratio()
+        if ratio > best_ratio:
+            best_ratio = ratio
+            best = anchor
+            if best_ratio >= 1.0:
+                break
+
+    return best if best_ratio >= FUZZY_MATCH_THRESHOLD else None
+
+
+def _iter_fuzzy_candidates(fuzzy_index: dict[int, list[AddedLine]], reported_length: int):
+    """Yield candidates from buckets whose length could mathematically clear
+    `FUZZY_MATCH_THRESHOLD` against a reported line of `reported_length`, skipping
+    the rest without ever constructing a `SequenceMatcher` for them.
+    """
     for length, candidates in fuzzy_index.items():
         if length < FUZZY_MATCH_MIN_LENGTH:
             continue
-        if _max_possible_ratio(len(normalized), length) < FUZZY_MATCH_THRESHOLD:
+        if _max_possible_ratio(reported_length, length) < FUZZY_MATCH_THRESHOLD:
             continue
-        for candidate in candidates:
-            anchor = LineAnchor(candidate.path, candidate.line_number)
-            if anchor in claimed:
-                continue
-            matcher.set_seq2(candidate.normalized)
-            upper_bound = max(matcher.real_quick_ratio(), matcher.quick_ratio())
-            if upper_bound < best_ratio or upper_bound < FUZZY_MATCH_THRESHOLD:
-                continue
-            ratio = matcher.ratio()
-            if ratio > best_ratio:
-                best_ratio = ratio
-                best = anchor
+        yield from candidates
 
-    return best if best_ratio >= FUZZY_MATCH_THRESHOLD else None
+
+def _max_possible_ratio(len_a: int, len_b: int) -> float:
+    """Upper bound on `SequenceMatcher(a, b).ratio()` given only the two lengths.
+
+    `ratio()` is defined as 2*M/T where T is the combined length and M (matching
+    characters) can be at most min(len_a, len_b) — so no pair of strings with these
+    lengths can ever score above this bound, regardless of content.
+    """
+    total = len_a + len_b
+    return 2 * min(len_a, len_b) / total if total else 0.0
 
 
 def _normalize_code(text: str) -> str:
