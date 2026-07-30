@@ -52,6 +52,9 @@ MAX_CONTEXT_CHARS = int_env("MAX_CONTEXT_CHARS", 60000)
 MAX_SCOPE_LINES = int_env("MAX_SCOPE_LINES", 150)
 DEFAULT_FUZZY_MATCH_THRESHOLD = 0.75
 FUZZY_MATCH_THRESHOLD = resolve_fuzzy_threshold(os.environ.get("FUZZY_MATCH_THRESHOLD", ""), DEFAULT_FUZZY_MATCH_THRESHOLD)
+# Below this length a fuzzy match is more likely a coincidental hit on common
+# boilerplate ("return null;", "}") than a real paraphrase of the same line.
+FUZZY_MATCH_MIN_LENGTH = 8
 
 # --- Prompts and agents ---
 PROMPTS_DIR    = Path(__file__).parent.parent / "prompts"
