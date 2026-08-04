@@ -20,7 +20,6 @@ except Exception:
 
 
 def gh_headers(accept: str, github_token: str, *, content_type: str = None) -> dict:
-    """Build the standard GitHub API request headers shared across endpoints."""
     headers = {
         "Authorization": f"Bearer {github_token}",
         "Accept": accept,
@@ -34,13 +33,8 @@ def gh_headers(accept: str, github_token: str, *, content_type: str = None) -> d
 def gh_post_json(url: str, body: dict, github_token: str, *, timeout: int = HTTP_TIMEOUT_SECONDS) -> None:
     """POST a JSON `body` to a GitHub API `url` with the standard auth/content headers.
 
-    Shared by every endpoint that posts a JSON payload (reviews, issue comments) so
-    they can't drift apart on headers or encoding; each caller still builds its own
-    `body` shape and logs its own success message.
-
-    Always non-retrying (`max_retries=0`), explicitly, not by accident of
-    `gh_request`'s default: every caller here POSTs a non-idempotent request, so
-    retrying could duplicate the side effect.
+    `max_retries=0` is explicit, not inherited: these POSTs aren't idempotent, so a
+    retry could duplicate the side effect.
     """
     gh_request(
         url,
@@ -55,18 +49,9 @@ def gh_post_json(url: str, body: dict, github_token: str, *, timeout: int = HTTP
 def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: dict, max_retries: int = 0, timeout: int = HTTP_TIMEOUT_SECONDS) -> bytes:
     """Build and send a GitHub API request, returning the raw response body.
 
-    Retries (with exponential backoff) are only safe for idempotent requests, so
-    callers must opt in via max_retries — GET requests default their own retries
-    in the wrapper functions below, POSTs stay non-retrying to avoid duplicate side effects.
-
-    `timeout` defaults to `HTTP_TIMEOUT_SECONDS` but callers for whom a stall is more
-    costly (e.g. a best-effort call at the very end of the run) can pass a shorter one.
-
-    `headers` is required and expected to come from `gh_headers`. Raises
-    `urllib.error.HTTPError`/`URLError` unwrapped once `max_retries` is exhausted or
-    the failure isn't retryable; verifies the peer via `certifi`'s CA bundle when
-    that package is importable, falling back to the interpreter's default context
-    otherwise.
+    Callers opt into backoff retries via `max_retries`, since they're only safe for
+    idempotent requests. `urllib.error.HTTPError`/`URLError` are raised unwrapped once
+    retries are exhausted or the failure isn't retryable.
     """
     kwargs = {"timeout": timeout}
     if _ssl_context:

@@ -1,10 +1,7 @@
-"""Per-provider model ladders: which models a run may use, in which order, and how
-many requests per minute each tolerates.
+"""Per-provider model ladders, each strongest first so the entry doubles as the default.
 
-Each list is ordered strongest first; deranking only ever walks down it, so the first
-entry doubles as the default. Retired models are removed rather than left to 404,
-since each dead entry burns retry budget before a working model is reached. Pairing
-the name with its RPM limit here keeps the order and the limits from drifting apart.
+Retired models are removed rather than left to 404, since each dead entry burns retry
+budget before a working model is reached.
 """
 
 _GEMINI_MODELS = [
@@ -15,12 +12,10 @@ _GEMINI_MODELS = [
     ("gemini-3.1-flash-lite", 15),
 ]
 
-# Every entry was checked against the hosted NVIDIA Build catalog for the one thing
-# this pipeline depends on: answering a JSON-schema-constrained request with output
-# that validates against `schemas.AgentReviewResult`. Models that ignore the schema,
-# or that the catalog has retired, are left out. The free tier allows roughly 40
-# requests/minute across the whole account, so each model is held well under that —
-# agents run concurrently while the limiter only paces one model at a time.
+# Every entry was verified to answer a JSON-schema-constrained request with output that
+# validates against `schemas.AgentReviewResult`. RPMs sit well under the free tier's
+# ~40/minute account-wide budget, since agents run concurrently while the limiter only
+# paces one model at a time.
 _NVIDIA_MODELS = [
     ("minimaxai/minimax-m3", 25),
     ("z-ai/glm-5.2", 25),

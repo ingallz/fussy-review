@@ -32,14 +32,11 @@ def get_enclosing_scope_snippets(
     target_lines: list[int],
     max_lines: int,
 ) -> list[tuple[ScopeMatch, str | None]]:
-    """
-    For each function/class in `file_path` containing one of `target_lines` (1-indexed),
-    return the scope together with its full source text as it currently stands on disk.
+    """Each scope in `file_path` containing one of `target_lines` (1-indexed), with its
+    current on-disk source.
 
-    The source is `None` when the scope spans more than `max_lines`; the caller keeps
-    the label as a locator rather than spending the whole prompt budget on one function.
-    A scope entirely contained in one whose source was already returned is skipped,
-    since that source already shows it.
+    Source is `None` past `max_lines` so one function can't eat the prompt budget;
+    scopes nested inside an already-returned source are skipped.
     """
     if not _filter_valid_lines(target_lines):
         return []
@@ -66,11 +63,8 @@ def get_enclosing_scope_snippets(
 
 
 def resolve_scope_matches_in_source(file_path: str, code: str, target_lines: list[int]) -> list[ScopeMatch]:
-    """
-    Given source code as a string (parsed using the parser selected for file_path's
-    extension) and a list of target line numbers (1-indexed), returns the enclosing
-    scopes, ordered outermost-first so nested matches can be collapsed by the caller.
-    """
+    """The scopes in `code` enclosing `target_lines` (1-indexed), outermost first so the
+    caller can collapse nested matches."""
     valid_lines = _filter_valid_lines(target_lines)
     if not valid_lines:
         return []
@@ -95,9 +89,8 @@ def _filter_valid_lines(target_lines: list[int]) -> list[int]:
 
 
 def _read_source(file_path: str) -> str | None:
-    # file_path comes from the PR diff's "+++ b/" header, which is untrusted:
-    # a crafted commit tree can embed ".." path segments, so reject anything
-    # that would resolve outside the checked-out repository root.
+    # file_path comes from the untrusted "+++ b/" diff header, which can embed ".."
+    # segments, so reject anything resolving outside the checked-out repository root.
     safe_dir = os.path.abspath(os.getcwd())
     target_path = os.path.abspath(file_path)
     if target_path != safe_dir and not target_path.startswith(safe_dir + os.sep):
@@ -123,12 +116,8 @@ def _read_source(file_path: str) -> str | None:
 
 @dataclass
 class _ScopeContext:
-    """The state threaded through `_collect_scopes`'s descent.
-
-    `scope_stack` and `scope_node` grow into a new context per nested scope (see
-    `entering`); `found_scopes` is the one accumulator every call shares and mutates
-    in place, since it collects results rather than describing "where we are".
-    """
+    """State threaded through `_collect_scopes`'s descent: `scope_stack`/`scope_node`
+    fork per nested scope, while `found_scopes` is the accumulator every call shares."""
     scope_stack: list[str]
     scope_node: "Node | None"
     found_scopes: set
@@ -138,13 +127,10 @@ class _ScopeContext:
 
 
 def _collect_scopes(node: "Node", lines: list[int], ctx: _ScopeContext) -> None:
-    """
-    Descend once, partitioning `lines` (sorted) among children as we go, so every
-    node in the tree is visited at most once regardless of how many target lines
-    there are. `ctx.scope_stack` accumulates enclosing function/class labels on the
-    way down and `ctx.scope_node` tracks the innermost of them; a line "settles" at
-    the deepest node still containing it, at which point its full scope chain and the
-    span of its innermost scope are recorded.
+    """Descend once, partitioning sorted `lines` among children, so each node is visited
+    at most once however many target lines there are.
+
+    A line settles at the deepest node containing it, recording its scope chain there.
     """
     if node.type in _SCOPE_NODE_TYPES:
         name_node = node.child_by_field_name("name")

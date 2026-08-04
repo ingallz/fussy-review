@@ -9,11 +9,10 @@ from .base import LazyClientProvider, T, TransientProviderError
 
 
 def parse_response(response: genai_types.GenerateContentResponse, model: str, response_schema: type[T]) -> T:
-    """Validate and parse a completed response. Pure aside from raising on bad input,
-    so it's testable with a fake response object instead of mocking the SDK client.
+    """Validate and parse a completed response.
 
-    `.text` is None when the candidate was blocked or came back empty; parsing that
-    would raise an opaque type error instead of a retryable failure.
+    `.text` is None when the candidate was blocked or empty; parsing that would raise an
+    opaque type error instead of a retryable failure.
     """
     if not (response.text or "").strip():
         raise TransientProviderError(f"empty response from {model} (no candidate text returned)")

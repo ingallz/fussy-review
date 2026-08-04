@@ -1,9 +1,7 @@
 """Validation and normalization for individual `config` settings.
 
-Each resolver takes what it needs as an argument and returns the value to bind, so
-`config` stays a flat list of constants (same reason as `env_readers`). Every one of
-them degrades to a documented default rather than raising: a malformed environment
-should not take the whole review run down with it.
+Every resolver degrades to a documented default rather than raising: a malformed
+environment shouldn't take the whole review run down with it.
 """
 
 import logging
@@ -16,7 +14,6 @@ _log = logging.getLogger(__name__)
 
 
 def resolve_provider(raw: str, known_providers: tuple[str, ...], default: str) -> str:
-    """Which model backend answers every agent request this run."""
     value = raw.strip().lower()
     if not value:
         return default
@@ -27,16 +24,11 @@ def resolve_provider(raw: str, known_providers: tuple[str, ...], default: str) -
 
 
 def resolve_github_api_base(raw: str, default: str) -> str:
-    """Points at github.com by default; override for a GitHub Enterprise Server instance
-    (e.g. https://github.example.com/api/v3).
+    """Points at github.com by default; override for a GitHub Enterprise Server instance.
 
-    Every GitHub API call, including the `Authorization: Bearer <token>` header, is
-    sent to this host — an unvalidated value would let a malformed or malicious
-    override redirect the token to an attacker-controlled host, so anything that
-    isn't an `https://` URL with a host is rejected. Userinfo (`https://user@host/`)
-    is rejected too: different HTTP clients resolve the authority differently when
-    userinfo is present, which an attacker could exploit to steer the token to a
-    host of their choosing.
+    The `Authorization: Bearer <token>` header goes to this host, so anything but an
+    `https://` URL with a host is rejected. Userinfo (`https://user@host/`) is rejected
+    too, since HTTP clients disagree on which authority to resolve when it is present.
     """
     value = raw.strip()
     if not value:
@@ -51,17 +43,13 @@ def resolve_github_api_base(raw: str, default: str) -> str:
     return value
 
 
-# Bounds of a valid similarity ratio: above 1 no findings would ever match as
-# duplicates, below 0 every finding would.
 _MIN_SIMILARITY = 0.0
 _MAX_SIMILARITY = 1.0
 
 
 def resolve_fuzzy_threshold(raw: str, default: float) -> float:
-    """Text similarity above which two findings are treated as the same underlying
-    issue even when nothing else matches (see `comment_filters.is_already_posted`).
-    Must be in [`_MIN_SIMILARITY`, `_MAX_SIMILARITY`] (0.0 to 1.0).
-    """
+    """Text similarity above which two findings count as the same underlying issue.
+    Outside 0.0-1.0 nothing would ever match as a duplicate, or everything would."""
     value = raw.strip()
     if not value:
         return default
@@ -79,12 +67,8 @@ def resolve_fuzzy_threshold(raw: str, default: float) -> float:
 def parse_agents_config(config_content: str, known_slugs: set[str]) -> dict[str, bool]:
     """Parse the AGENTS_CONFIG env var into a {slug: enabled} dict.
 
-    Expected format is one `slug: value` pair per line. Blank lines and
-    `#`-prefixed (or trailing `#`) comments are ignored. Slugs are matched
-    case-insensitively against `known_slugs`; unknown slugs are logged and
-    skipped. A value is treated as falsy (agent disabled) when, after
-    stripping and lowercasing, it is one of `FALSE_VALUES` — anything else
-    is treated as truthy (agent enabled).
+    Format is one `slug: value` per line, `#` starting a comment. Slugs match
+    `known_slugs` case-insensitively; only `FALSE_VALUES` disables an agent.
     """
     config: dict[str, bool] = {}
     for line in config_content.splitlines():
@@ -101,11 +85,8 @@ def parse_agents_config(config_content: str, known_slugs: set[str]) -> dict[str,
 
 
 def resolve_default_model(model_hierarchy: list[str], override_env_vars: tuple[str, ...]) -> str:
-    """Pin the model to start from, per `override_env_vars` in order. Deranking only
-    ever moves down `model_hierarchy`, so the default is its first (strongest) entry
-    — a default taken from the middle would permanently forfeit every stronger model
-    above it.
-    """
+    """Pin the model to start from, per `override_env_vars` in order. Falls back to the
+    hierarchy's first entry, since deranking only ever moves down it."""
     for name in override_env_vars:
         override = os.environ.get(name, "").strip()
         if override:

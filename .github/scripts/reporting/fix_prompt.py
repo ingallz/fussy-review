@@ -1,15 +1,5 @@
-"""Renders a whole run's findings into one copy-paste prompt for an AI coding agent.
-
-Inline review comments are convenient to read but tedious to act on: handing them
-to an assistant means opening the **Files changed** tab and transcribing each one
-by hand. When `POST_FIX_PROMPT` is enabled, `review.py` posts this block as a
-single PR conversation comment so the entire review — instructions, every finding,
-and its location — can be copied in one go.
-
-The findings are the ones this run posted; repeats already posted by an earlier run
-are dropped upstream (see `comment_filters.drop_already_posted`) and stay in that
-run's own summary comment.
-"""
+"""Renders a whole run's findings into one copy-paste prompt for an AI coding agent,
+posted as a single PR conversation comment when `POST_FIX_PROMPT` is enabled."""
 
 import re
 from typing import Callable
@@ -41,17 +31,11 @@ _REQUIREMENTS = """\
 def build_fix_prompt(findings: list[Finding], repo: str, pr_number: str) -> str:
     """Build the summary comment: a collapsed disclosure holding one fenced prompt.
 
-    `findings` must already be render-ready — each carrying the `agent`, `severity`,
-    `rule_id`, `path`, `line`, `anchor`, and `review_comment` fields `format_findings`
-    sets upstream. Findings are truncated least-severe-first to fit GitHub's comment
-    size limit (`MAX_COMMENT_CHARS`); when the omitted count is non-zero, a note says
-    so. Returns a self-contained GitHub-flavored Markdown block: a `<details>`
-    disclosure wrapping one fenced ```markdown code block, ready to post as-is.
+    `findings` must already be render-ready, carrying the fields `format_findings` sets
+    upstream. Truncated least-severe-first to fit `MAX_COMMENT_CHARS`.
     """
-    # Measure the wrapper against the worst case — every finding kept (the longest
-    # possible severity breakdown and finding count) and the omission note present —
-    # so the reserved budget can only overestimate, never underestimate, what the
-    # wrapper actually costs once `_render_findings` returns its real body.
+    # Measured against the worst case (every finding kept, omission note present) so the
+    # reserved budget can only overestimate what the wrapper actually costs.
     worst_case_wrapper = _wrap_in_details(
         _build_header("", len(findings), len(findings), repo, pr_number),
         len(findings),
@@ -89,7 +73,7 @@ def _severity_breakdown(findings: list[Finding]) -> str:
 
 
 def _build_header(body: str, total: int, omitted: int, repo: str, pr_number: str) -> str:
-    """The task description, requirements, and findings body — the text inside the fence."""
+    """The text inside the fence: task description, requirements, findings body."""
     header = "\n\n".join([
         f"Fix the {total} code review finding(s) below in the repository `{repo}` "
         f"(pull request #{pr_number}), reported by an automated multi-agent review of the PR diff.",
@@ -107,22 +91,14 @@ def _build_header(body: str, total: int, omitted: int, repo: str, pr_number: str
 
 
 def _render_findings(findings: list[Finding], budget: int) -> tuple[str, list[Finding]]:
-    """Render the per-file findings sections within `budget` chars.
-
-    Returns the text and the findings it covers. Anything that does not fit is dropped
-    least-severe-first: GitHub rejects an over-long body outright, so losing a nit beats
-    losing the whole comment. If even the single most severe finding's section does not
-    fit, it is dropped too — the returned text never exceeds `budget`.
-    """
+    """Render the per-file sections within `budget`, returning the text and the findings
+    it covers. Overflow is dropped least-severe-first: GitHub rejects an over-long body
+    outright, so losing a nit beats losing the whole comment."""
     return _truncate(sorted(findings, key=_rank), budget, _render_sections)
 
 
 def _truncate(items: list[Finding], budget: int, render: Callable[[list[Finding]], str]) -> tuple[str, list[Finding]]:
-    """Drop items off the end of `items` until `render(items)` fits within `budget`.
-
-    Pure policy, no Markdown knowledge: `render` is a callback so this can be tested
-    with a stub renderer and a known budget without exercising the real templates.
-    """
+    """Drop items off the end of `items` until `render(items)` fits within `budget`."""
     rendered = render(items)
     while len(rendered) > budget and items:
         items = items[:-1]
@@ -131,7 +107,7 @@ def _truncate(items: list[Finding], budget: int, render: Callable[[list[Finding]
 
 
 def _render_sections(findings: list[Finding]) -> str:
-    """Render one `### path` section per file, each listing that file's findings."""
+    """One `### path` section per file, each listing that file's findings."""
     return "\n\n".join(
         "\n".join([f"### `{path}`", "", *[_render_finding(f) for f in group]])
         for path, group in _group_by_path(findings).items()
@@ -139,11 +115,8 @@ def _render_sections(findings: list[Finding]) -> str:
 
 
 def _group_by_path(findings: list[Finding]) -> dict[str, list[Finding]]:
-    """Group findings under their file, files alphabetical and findings by line.
-
-    Grouping by file keeps every finding for a file adjacent, so an agent acting on
-    the prompt opens each file once instead of revisiting it per finding.
-    """
+    """Group findings under their file, files alphabetical and findings by line, so an
+    agent acting on the prompt opens each file once instead of revisiting it."""
     grouped: dict[str, list[Finding]] = {}
     for finding in sorted(findings, key=lambda f: (f.get("path", ""), f.get("line", 0))):
         grouped.setdefault(finding.get("path", "unknown"), []).append(finding)
@@ -177,23 +150,14 @@ def _rank(finding: Finding) -> int:
 
 
 def _inline_code(text: str) -> str:
-    """Wrap `text` as inline code, padding when it would otherwise collide with the fence.
-
-    One backtick unless the text itself contains a run: three would read as the start of
-    a fenced block rather than an inline span. The padding space is needed because GFM
-    treats a backtick immediately touching the fence as extending it, which would
-    swallow part of `text` into the delimiter instead of rendering it as content.
-    """
+    """Wrap `text` as inline code, padded when it starts or ends with a backtick — GFM
+    would otherwise read that backtick as extending the fence and swallow it."""
     fence = _fence_for(text, minimum=1)
     pad = " " if text.startswith("`") or text.endswith("`") else ""
     return f"{fence}{pad}{text}{pad}{fence}"
 
 
 def _fence_for(text: str, minimum: int = 3) -> str:
-    """Shortest backtick run that can delimit `text` without being closed early by it.
-
-    `minimum` must be >= 1; values <= 0 are treated as 1, since a zero-length fence
-    can't delimit anything.
-    """
+    """Shortest backtick run that can delimit `text` without being closed early by it."""
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     return "`" * max(minimum, longest + 1)

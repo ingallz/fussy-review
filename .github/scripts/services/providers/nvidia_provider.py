@@ -12,20 +12,18 @@ from config import (
 
 from .base import LazyClientProvider, T, TransientProviderError
 
-# Reasoning models that keep their scratchpad out of `reasoning_content` inline it in
-# the message body instead; the JSON object is what follows.
+# Some reasoning models inline their scratchpad in the message body rather than
+# `reasoning_content`; the JSON object is what follows.
 _THINK_BLOCK = re.compile(r"<(think|thinking|reasoning)>.*?</\1>", re.DOTALL | re.IGNORECASE)
 
 
 def parse_response(response: ChatCompletion, model: str, response_schema: type[T]) -> T:
-    """Validate and parse a completed response. Pure aside from raising on bad input,
-    so it's testable with a fake `ChatCompletion` instead of mocking the OpenAI client.
-    """
+    """Validate and parse a completed response."""
     if not response.choices:
         raise TransientProviderError(f"no choices returned by {model}")
     choice = response.choices[0]
-    # Truncation at the token cap leaves a half-written object; retrying or
-    # deranking can still produce a usable review, so treat it as transient.
+    # A cap-truncated object is half-written, but retrying or deranking can still yield
+    # a usable review — hence transient.
     if choice.finish_reason == "length":
         raise TransientProviderError(
             f"{model} response truncated at NVIDIA_MAX_TOKENS ({NVIDIA_MAX_TOKENS}); raise the cap if this repeats"
@@ -39,10 +37,8 @@ def parse_response(response: ChatCompletion, model: str, response_schema: type[T
 def extract_json_object(text: str) -> str:
     """Return the outermost JSON object in `text`.
 
-    NIM constrains output to the schema through guided decoding, but that support
-    varies by model and release: a model that does not honour it answers with a
-    fenced block or a reasoning preamble wrapped around otherwise valid JSON.
-    Recovering the object costs one scan and saves the whole agent run.
+    NIM's guided decoding support varies by model, so a model that ignores it wraps
+    valid JSON in a fenced block or reasoning preamble. One scan recovers the agent run.
     """
     cleaned = _THINK_BLOCK.sub("", text)
     start, end = cleaned.find("{"), cleaned.rfind("}")
@@ -77,11 +73,9 @@ class NvidiaProvider(LazyClientProvider[OpenAI]):
             ],
             temperature=NVIDIA_TEMPERATURE,
             max_tokens=NVIDIA_MAX_TOKENS,
-            # `by_alias` keeps the camelCase field names the prompts' output contract
-            # asks for. `strict` is deliberately omitted: NIM adheres to the schema
-            # without it, while strict mode additionally demands every property be
-            # required and `additionalProperties: false` throughout — constraints a
-            # Pydantic schema with defaults does not satisfy.
+            # `by_alias` keeps the camelCase names the prompts' output contract asks for.
+            # `strict` is omitted deliberately: it would demand every property be required,
+            # which a Pydantic schema with defaults can't satisfy, and NIM complies without it.
             response_format={
                 "type": "json_schema",
                 "json_schema": {

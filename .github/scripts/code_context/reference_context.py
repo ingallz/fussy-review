@@ -1,12 +1,9 @@
 """Read-only source context prepended to every agent prompt.
 
-A GitHub PR diff carries only three unchanged lines around each hunk, so a guard
-clause, early return, or validation call sitting slightly outside a hunk is
-invisible to the model — which then reports it as missing. The workflow checks the
-repository out, so the real code is on disk: this module pulls the full body of
-every function and class the diff touches and renders it ahead of the diff itself.
-
-The diff is left untouched, so comment anchoring is unaffected by this context.
+A diff carries only three unchanged lines around each hunk, so a guard clause just
+outside one is invisible to the model, which then reports it as missing. This pulls the
+full body of every scope the diff touches off disk and renders it ahead of the diff.
+The diff itself is left untouched, so comment anchoring is unaffected.
 """
 
 from pathlib import Path
@@ -36,10 +33,10 @@ _BLOCK_SEPARATOR = "\n\n"
 
 
 def build_reference_context(diff_files) -> str:
-    """Render the reference block for every scope the diff touches, or "" if there is none.
+    """Render the reference block for every scope the diff touches.
 
-    Blocks are emitted until MAX_CONTEXT_CHARS is exhausted. An oversized block is
-    skipped rather than ending the scan, so one large file cannot starve the rest.
+    An oversized block is skipped rather than ending the scan, so one large file cannot
+    starve the rest of the MAX_CONTEXT_CHARS budget.
     """
     if MAX_CONTEXT_CHARS <= 0:
         return ""  # documented kill switch: emit nothing at all, not even the header
@@ -60,9 +57,8 @@ def build_reference_context(diff_files) -> str:
             remaining -= cost
 
     if not blocks:
-        # Say so explicitly. The shared prompt describes this section, and leaving it
-        # out entirely invites the model to treat a section it cannot find as a reason
-        # to stay silent — which costs every finding in an unsupported language.
+        # Said explicitly: the shared prompt describes this section, and a model that
+        # cannot find it treats that as a reason to stay silent.
         return REFERENCE_HEADER + _BLOCK_SEPARATOR + NO_CONTEXT_NOTE + _BLOCK_SEPARATOR
     return REFERENCE_HEADER + _BLOCK_SEPARATOR + _BLOCK_SEPARATOR.join(blocks) + _BLOCK_SEPARATOR
 

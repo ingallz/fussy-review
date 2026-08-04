@@ -10,15 +10,13 @@ _log = logging.getLogger(__name__)
 
 GET_MAX_RETRIES = 3
 GITHUB_API_PAGE_SIZE = 100
-# Posted after every other step has finished, so a stall here shouldn't be able to
-# wedge the run for the full HTTP_TIMEOUT_SECONDS — `post_summary_comment` treats this
-# call as best-effort and moves on regardless.
+# Shorter than HTTP_TIMEOUT_SECONDS: this is the last, best-effort step of the run, so a
+# stall here shouldn't wedge it.
 _ISSUE_COMMENT_TIMEOUT_SECONDS = 30
 
 # GitHub username/org rules: alphanumeric or single hyphens, never leading/trailing.
 _OWNER_RE = re.compile(r"^(?!-)(?!.*--)[A-Za-z0-9-]{1,39}(?<!-)$")
-# GitHub repo name rules: alphanumeric, `.`, `_`, `-`; never bare `.`/`..` or a
-# `.git`/`.lock` suffix, which git treats specially.
+# GitHub repo name rules, excluding bare `.`/`..` and the `.git`/`.lock` suffixes git treats specially.
 _REPO_NAME_RE = re.compile(r"^(?!\.\.?$)(?!.*\.git$)(?!.*\.lock$)[A-Za-z0-9._-]{1,100}$")
 _PR_NUMBER_RE = re.compile(r"^[1-9][0-9]*$")
 
@@ -37,15 +35,11 @@ def _validate_repo_and_pr(repo: str, pr_number: str) -> None:
 
 
 def _repo_url(kind: str, repo: str, pr_number: str, suffix: str = "") -> str:
-    """Build a `{GITHUB_API_BASE}/repos/{repo}/{kind}/{pr_number}{suffix}` URL.
-
-    Shared by every endpoint below so they can't drift apart on URL format.
-    """
+    """Build a `{GITHUB_API_BASE}/repos/{repo}/{kind}/{pr_number}{suffix}` URL."""
     return f"{GITHUB_API_BASE}/repos/{repo}/{kind}/{pr_number}{suffix}"
 
 
 def gh_get_diff(repo: str, pr_number: str, github_token: str) -> str:
-    """Fetch PR diff from GitHub REST API."""
     _validate_repo_and_pr(repo, pr_number)
     url = _repo_url("pulls", repo, pr_number)
     return gh_request(
@@ -58,8 +52,7 @@ def gh_get_diff(repo: str, pr_number: str, github_token: str) -> str:
 def gh_list_review_comments(repo: str, pr_number: str, github_token: str) -> list[dict]:
     """Fetch every existing inline review comment on the PR, across all prior runs.
 
-    Paginated at 100/page since a long-lived PR can accumulate comments past the
-    API's default page size; GET requests are safe to retry on transient failures.
+    Paginated because a long-lived PR accumulates comments past the API's default page size.
     """
     _validate_repo_and_pr(repo, pr_number)
     comments = []
@@ -85,10 +78,8 @@ def gh_list_review_comments(repo: str, pr_number: str, github_token: str) -> lis
 def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[ReviewComment], summary: str = "") -> None:
     """Post inline review comments using the Pull Request Review API.
 
-    `summary` becomes the review's top-level body — used on its own (with no inline
-    comments) to surface a note GitHub's COMMENT event requires a non-empty body for
-    when there's nothing else to attach it to, e.g. a run where every finding was
-    already posted but some agents still failed.
+    `summary` becomes the review's top-level body, and can stand alone when there are no
+    inline comments to attach a note to (GitHub's COMMENT event needs a non-empty body).
     """
     _validate_repo_and_pr(repo, pr_number)
     comments = comments or []
@@ -109,9 +100,8 @@ def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[
 def gh_post_issue_comment(repo: str, pr_number: str, github_token: str, body: str) -> None:
     """Post a standalone comment on the PR conversation.
 
-    The `issues` endpoint (a pull request is an issue) rather than `pulls/.../reviews`:
-    this comment belongs to no line of the diff, so it has to land in the Conversation
-    tab where it stays readable and copyable regardless of which files are expanded.
+    Uses the `issues` endpoint (a PR is an issue) since this comment belongs to no line
+    of the diff and has to land in the Conversation tab.
     """
     _validate_repo_and_pr(repo, pr_number)
     url = _repo_url("issues", repo, pr_number, "/comments")

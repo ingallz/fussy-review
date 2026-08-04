@@ -19,18 +19,13 @@ COMMENT_SIDE = "RIGHT"
 
 
 class LineAnchor(NamedTuple):
-    """A file + line-number pair identifying one added line in the diff.
-
-    Named (rather than a bare tuple) so `line_map`, `claimed` and comment
-    construction can't silently transpose `path` and `line_number`.
-    """
+    """A file + line-number pair identifying one added line in the diff."""
     path: str
     line_number: int
 
 
 class AddedLine(NamedTuple):
-    """One added line as a fuzzy-match candidate: its normalized text plus the
-    anchor it maps back to."""
+    """One added line as a fuzzy-match candidate."""
     normalized: str
     path: str
     line_number: int
@@ -39,10 +34,8 @@ class AddedLine(NamedTuple):
 class Finding(TypedDict):
     """One review agent's comment, anchored to a line in the diff.
 
-    Built by `map_comments_to_lines` with everything but `agent`, `fingerprint` and
-    `body`; `review.run_agent` fills those in once the comment survives filtering,
-    since each depends on data (the agent label, the rendered header) not yet
-    available at anchoring time.
+    `map_comments_to_lines` builds everything but `agent`, `fingerprint` and `body`,
+    which `review.run_agent` fills in once the comment survives filtering.
     """
     path: str
     line: int
@@ -57,12 +50,8 @@ class Finding(TypedDict):
 
 
 class ReviewComment(TypedDict):
-    """One inline comment as posted to the GitHub Pull Request Review API.
-
-    What `merge_duplicate_lines` collapses one or more `Finding`s into — per-agent
-    fields (severity, rule_id, review_comment, anchor, fingerprint) are gone,
-    folded into the rendered `body` text.
-    """
+    """What `merge_duplicate_lines` collapses one or more `Finding`s into: the
+    per-agent fields are folded into the rendered `body`."""
     path: str
     line: int
     side: str
@@ -89,7 +78,6 @@ class DiffHunk:
                 current_new_line += 1  # Deleted lines don't advance the new file counter
 
     def get_modified_line_numbers(self) -> list[int]:
-        """Extract 1-indexed line numbers of added (+) lines in the new file."""
         return [line_number for line_number, _ in self.iter_added_lines()]
 
 
@@ -142,7 +130,6 @@ def split_diff_into_chunks(diff_text: str, max_chars: int) -> list[str]:
 
 
 def parse_diff(diff_text: str) -> list[DiffFile]:
-    """Parse unified diff into files and hunks."""
     files = []
     current_path = None
     current_hunk_header = ""
@@ -184,10 +171,8 @@ def map_comments_to_lines(
 ) -> list[Finding]:
     """Map AI lineContent to new-file line numbers for inline comments.
 
-    Anchoring uses `line` + `side` rather than a diff `position`. A position is an
-    offset into the diff text, so it silently shifts whenever the rendered diff
-    changes; a line number stays valid. Only added lines are commentable, hence
-    `side` is always the new file.
+    Anchors on `line` + `side` rather than a diff `position`, which is an offset into
+    the diff text and silently shifts whenever the rendered diff changes.
     """
     comments = []
     line_map: dict[str, list[LineAnchor]] = {}
@@ -198,10 +183,8 @@ def map_comments_to_lines(
                 line_map.setdefault(normalized, []).append(LineAnchor(diff_file.path, line_number))
     fuzzy_index = _index_by_length(line_map)
 
-    # The same normalized line can appear more than once in the diff (duplicated
-    # boilerplate, repeated calls); this tracks how many matches for it are already
-    # claimed so repeated findings advance to the next occurrence instead of all
-    # anchoring to the first one.
+    # A normalized line can repeat in the diff; tracking claims lets repeated findings
+    # advance to the next occurrence instead of all anchoring to the first.
     used_indices: dict[str, int] = {}
     claimed: set[LineAnchor] = set()
 
@@ -238,10 +221,7 @@ def _resolve_anchor(
     claimed: set[LineAnchor],
 ) -> LineAnchor | None:
     """Resolve one reported line to an anchor: an exact `line_map` hit first, falling
-    back to `_find_fuzzy_match` when the model paraphrased the line instead of
-    quoting it verbatim. Keeps `map_comments_to_lines`'s loop a flat "try exact,
-    else fuzzy, else skip" instead of interleaving both lookups with its own logic.
-    """
+    back to `_find_fuzzy_match` when the model paraphrased instead of quoting."""
     matches = line_map.get(normalized, [])
     if matches:
         idx = used_indices.get(normalized, 0)
@@ -255,13 +235,8 @@ def _resolve_anchor(
 
 
 def _index_by_length(line_map: dict[str, list[LineAnchor]]) -> dict[int, list[AddedLine]]:
-    """Bucket every added line by its normalized length, derived from `line_map` so
-    the two can never drift out of sync with each other.
-
-    `_find_fuzzy_match` uses the bucket keys to skip whole groups of candidates
-    whose length makes clearing `FUZZY_MATCH_THRESHOLD` mathematically impossible,
-    instead of running `SequenceMatcher` against every added line in the diff.
-    """
+    """Bucket every added line by normalized length, so `_find_fuzzy_match` can skip
+    whole groups whose length makes clearing the threshold impossible."""
     index: dict[int, list[AddedLine]] = {}
     for normalized, anchors in line_map.items():
         for anchor in anchors:
@@ -272,28 +247,16 @@ def _index_by_length(line_map: dict[str, list[LineAnchor]]) -> dict[int, list[Ad
 def _find_fuzzy_match(
     normalized: str, fuzzy_index: dict[int, list[AddedLine]], claimed: set[LineAnchor],
 ) -> LineAnchor | None:
-    """Fall back to text similarity when a reported line isn't an exact match.
+    """Fall back to text similarity when a reported line isn't an exact match, since
+    models paraphrase quoted lines and discarding the finding loses a real issue.
 
-    Models sometimes paraphrase a quoted line despite being told to copy it
-    verbatim (reflowed whitespace, a dropped trailing comment, a tweaked string
-    literal) — discarding the finding outright loses a real issue over a wording
-    slip. `real_quick_ratio`/`quick_ratio` are cheap upper bounds that prune most
-    non-matches before the O(N*M) `ratio()` comparison runs, same as the dedup
-    fuzzy pass in `comment_filters.is_already_posted`. Already-claimed lines are
-    skipped so one paraphrased finding can't steal the anchor another finding
-    already matched exactly.
-
-    Candidates shorter than `FUZZY_MATCH_MIN_LENGTH` are skipped unconditionally —
-    below that length a match is more likely a coincidental hit on common
-    boilerplate ("return null;", "}") than a real paraphrase, regardless of how long
-    `normalized` (the reported line) itself is: a model paraphrasing a long added
-    line down to a short fragment should still find it, but a short added line
-    should never anchor a fuzzy match even if `normalized` is just as short.
-
-    Tracks the best-scoring candidate across every bucket rather than returning on
-    first threshold-clearing hit, so the result doesn't depend on dict iteration
-    order — except once a perfect match (ratio 1.0) is found, since nothing can
-    ever outscore it and continuing to scan would be pure waste.
+    `real_quick_ratio`/`quick_ratio` are cheap upper bounds that prune most non-matches
+    before the O(N*M) `ratio()` runs. Already-claimed lines are skipped so a paraphrased
+    finding can't steal an anchor another finding matched exactly. Candidates under
+    `FUZZY_MATCH_MIN_LENGTH` never match at all: too short to be more than a
+    coincidental hit on boilerplate, however short the reported line is. Scans every
+    bucket for the best score (rather than the first hit) so the result can't depend on
+    dict iteration order, short-circuiting only on a perfect 1.0.
     """
     best: LineAnchor | None = None
     best_ratio = 0.0
@@ -304,9 +267,7 @@ def _find_fuzzy_match(
             continue
         matcher.set_seq2(candidate.normalized)
         upper_bound = max(matcher.real_quick_ratio(), matcher.quick_ratio())
-        # `<=` (not `<`) against best_ratio: a candidate whose upper bound only
-        # ties the current best can, by definition, never score strictly higher,
-        # so computing its true ratio below would be wasted work.
+        # `<=` not `<`: an upper bound that merely ties the best can never beat it.
         if upper_bound < FUZZY_MATCH_THRESHOLD or upper_bound <= best_ratio:
             continue
         ratio = matcher.ratio()
@@ -320,10 +281,8 @@ def _find_fuzzy_match(
 
 
 def _iter_fuzzy_candidates(fuzzy_index: dict[int, list[AddedLine]], reported_length: int):
-    """Yield candidates from buckets whose length could mathematically clear
-    `FUZZY_MATCH_THRESHOLD` against a reported line of `reported_length`, skipping
-    the rest without ever constructing a `SequenceMatcher` for them.
-    """
+    """Yield only candidates from buckets whose length could clear
+    `FUZZY_MATCH_THRESHOLD` against a line of `reported_length`."""
     for length, candidates in fuzzy_index.items():
         if length < FUZZY_MATCH_MIN_LENGTH:
             continue
@@ -333,12 +292,8 @@ def _iter_fuzzy_candidates(fuzzy_index: dict[int, list[AddedLine]], reported_len
 
 
 def _max_possible_ratio(len_a: int, len_b: int) -> float:
-    """Upper bound on `SequenceMatcher(a, b).ratio()` given only the two lengths.
-
-    `ratio()` is defined as 2*M/T where T is the combined length and M (matching
-    characters) can be at most min(len_a, len_b) — so no pair of strings with these
-    lengths can ever score above this bound, regardless of content.
-    """
+    """Upper bound on `SequenceMatcher(a, b).ratio()` from the lengths alone: ratio is
+    2*M/T, and matching characters M can be at most min(len_a, len_b)."""
     total = len_a + len_b
     return 2 * min(len_a, len_b) / total if total else 0.0
 
@@ -351,9 +306,8 @@ def _normalize_code(text: str) -> str:
 def _is_commentable(reported: str) -> bool:
     """Whether a reported line could anchor to an added line at all.
 
-    Checked against the raw, unstripped string: bare source lines legitimately start
-    with `-` after their own indentation (YAML list items, `--flag`, negative numbers),
-    so stripping before this check would misclassify them as removed.
+    Checked unstripped: indented source lines legitimately start with `-` (YAML items,
+    `--flag`), so stripping first would misclassify them as removed.
     """
     return bool(reported) and not reported.startswith("-")
 
@@ -361,10 +315,8 @@ def _is_commentable(reported: str) -> bool:
 def _strip_added_marker(reported: str) -> str:
     """Strip a leading `+` diff marker, tolerating stray whitespace before it.
 
-    The contract asks for the diff line verbatim including its leading `+`, but a
-    model that has just read the same code in the reference context often quotes the
-    bare source line instead — both forms are accepted. Only `+` gets the leniency of
-    stripping surrounding whitespace first; see `_is_commentable` for why `-` doesn't.
+    Models often quote the bare source line rather than the diff line, so both forms
+    are accepted; see `_is_commentable` for why `-` gets no such leniency.
     """
     if reported.startswith("+"):
         return reported[1:]

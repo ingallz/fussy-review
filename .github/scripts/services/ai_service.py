@@ -16,21 +16,18 @@ from services.providers import ModelProvider, TransientProviderError
 
 _log = logging.getLogger(__name__)
 
-# Safety net for the whole retry+derank sequence, in case the SDK-level timeout never
-# fires. Derived from the per-request ceiling so a provider with a longer timeout does
-# not get its first attempt cut short by this one.
+# Safety net for the whole retry+derank sequence in case the SDK timeout never fires.
+# Derived from the per-request ceiling so a slow provider's first attempt isn't cut short.
 OVERALL_TIMEOUT_S = max(600, REQUEST_TIMEOUT_S * 3)
 BACKOFF_BASE_SECONDS = 5.0
 BACKOFF_MULTIPLIER = 2
-# Transient failures on the primary model are common. Retrying it with backoff before
-# downgrading keeps a passing spike from silently moving the whole review onto a
-# weaker model, which costs far more in review quality than it saves in latency.
+# Retrying the primary model before downgrading keeps a passing spike from moving the
+# whole review onto a weaker model.
 ATTEMPTS_PER_MODEL = 2
 
 _last_request_time: dict[str, float] = {}
 _rate_limit_lock = threading.Lock()
-# Shared executor for enforcing OVERALL_TIMEOUT_S on the blocking provider call;
-# reused across calls instead of spinning up a new thread per invocation.
+# Enforces OVERALL_TIMEOUT_S on the blocking provider call; shared rather than a thread per call.
 _timeout_executor = concurrent.futures.ThreadPoolExecutor(max_workers=MAX_CONCURRENT_AGENTS)
 
 T = TypeVar("T", bound=BaseModel)
@@ -44,21 +41,15 @@ def generate_review(
     max_retries: int = 4,
     response_schema: type[T] = AgentReviewResult,
 ) -> T:
-    """Send a request to `provider`, retrying with backoff and deranking
-    to the next model in MODEL_HIERARCHY on transient/rate-limit/not-found errors.
-
-    Non-transient errors (e.g. invalid request, auth failure) are raised immediately.
-    Raises the last exception if max_retries is exhausted without a deranked
-    model available.
-    """
+    """Send a request to `provider`, retrying with backoff and deranking down
+    MODEL_HIERARCHY on transient errors. Non-transient errors are raised immediately."""
     prefix = f"[{agent_name}] " if agent_name else ""
-    # Local to this call, not module state: reset to the default model for each agent/rule run.
+    # Local, not module state: every agent run restarts from the default model.
     current_model = DEFAULT_MODEL
     attempt_count = 0
     failures_on_current = 0
 
     def will_derank() -> bool:
-        """Whether the next failure should downgrade rather than retry the same model."""
         return (failures_on_current + 1 >= ATTEMPTS_PER_MODEL
                 and get_next_deranked_model(current_model) is not None)
 
@@ -132,8 +123,6 @@ def get_rate_limit_delay(model: str) -> float:
     return 60.0 / rpm
 
 
-# Pure lookup: takes the current model as a parameter and returns the next one, so
-# callers control their own model state instead of this function tracking it globally.
 def get_next_deranked_model(current_model: str) -> str | None:
     if current_model in MODEL_HIERARCHY:
         idx = MODEL_HIERARCHY.index(current_model)

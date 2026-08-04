@@ -1,9 +1,6 @@
 #!/usr/bin/env python3
-"""
-Multi-agent PR code review entrypoint.
-Reviews Readability, Correctness, Maintainability, Performance, and Reliability,
-and posts inline comments on specific code lines.
-"""
+"""Multi-agent PR code review entrypoint: runs every enabled agent over the diff and
+posts inline comments on specific code lines."""
 
 import logging
 import sys
@@ -35,10 +32,8 @@ PROVIDER = get_provider()
 
 @dataclass
 class AgentOutcome:
-    """Result of one agent run. `findings` is None on failure; `quota_exhausted`
-    distinguishes a provider quota/rate-limit exhaustion (external, self-recovering —
-    doesn't indict this PR's code) from a genuine failure (bug, bad auth, malformed
-    response) that should still fail the check."""
+    """Result of one agent run. `findings` is None on failure; `quota_exhausted` marks
+    the external, self-recovering kind that shouldn't fail the check."""
     findings: list[Finding] | None
     quota_exhausted: bool = False
 
@@ -55,16 +50,14 @@ class ReviewContext:
 
 @dataclass
 class RunConfig:
-    """Settings shared across every chunk in a run, kept out of process_chunk's
-    positional parameters so adding a new run-wide setting doesn't touch its call site."""
+    """Settings shared across every chunk in a run."""
     num_chunks: int
     total_agents: int
     comment_index: ExistingComments
 
 
 def main():
-    # Without this the modules' warnings — unmatched findings, model deranking,
-    # blocked file reads — are discarded and the CI log shows no reason for silence.
+    # Without this the modules' warnings are discarded and the CI log shows no reason for silence.
     logging.basicConfig(level=logging.INFO, format="    %(levelname)s %(message)s", stream=sys.stderr)
     validate_required_env()
 
@@ -176,7 +169,6 @@ def process_chunk(chunk, chunk_idx, config: RunConfig) -> tuple[int, int, list[F
 
 
 def run_agent(i, slug, label, ctx: ReviewContext) -> AgentOutcome:
-    """Run one agent over the chunk and return its outcome."""
     agent_display = f"{label} (Part {ctx.chunk_idx}/{ctx.num_chunks})" if ctx.num_chunks > 1 else label
 
     print(f"\n  --------------------------------------------------")
@@ -201,12 +193,10 @@ def run_agent(i, slug, label, ctx: ReviewContext) -> AgentOutcome:
 
 
 def post_findings(findings: list[Finding], quota_exhausted: int = 0) -> int:
-    """Merge every agent's findings into a single review so one line never gets one
-    comment per agent. Returns 1 if posting failed, 0 otherwise.
+    """Merge every agent's findings into a single review. Returns 1 if posting failed.
 
-    `quota_exhausted` becomes a summary note on the review so a run degraded by
-    provider quota/rate-limit exhaustion is visible on the PR itself, not just in the
-    Actions log — even when there happen to be no inline comments to attach it to.
+    `quota_exhausted` becomes a summary note so a degraded run is visible on the PR
+    itself, not just in the Actions log.
     """
     summary = ""
     if quota_exhausted:
@@ -236,8 +226,7 @@ def post_findings(findings: list[Finding], quota_exhausted: int = 0) -> int:
 def post_summary_comment(findings: list[Finding]) -> None:
     """Post the run's findings as one ready-to-paste prompt for an AI coding agent.
 
-    Best-effort: the inline review is the product and this comment is a convenience on
-    top of it, so a failure here warns and moves on rather than failing the check.
+    Best-effort: a convenience on top of the inline review, so a failure only warns.
     """
     if not findings:
         return
@@ -251,7 +240,7 @@ def post_summary_comment(findings: list[Finding]) -> None:
 
 def query_agent(slug: str, agent_display: str, ctx: ReviewContext):
     """Load the agent's system prompt and query the model with it. Raises OSError if the
-    prompt file is missing, or whatever exception `generate_review()` raises on failure."""
+    prompt file is missing."""
     system_prompt = load_system_prompt(slug)
     result = generate_review(system_prompt, ctx.user_msg, PROVIDER, agent_name=agent_display)
     print(f"    Got {len(result.reviews)} review(s)")
@@ -259,8 +248,7 @@ def query_agent(slug: str, agent_display: str, ctx: ReviewContext):
 
 
 def anchor_findings(result, ctx: ReviewContext) -> list[Finding]:
-    """Match each raw finding's lineContent to an added line in the diff, dropping
-    findings that don't anchor to any line."""
+    """Match each finding's lineContent to an added line, dropping the ones that don't anchor."""
     anchored = map_comments_to_lines(ctx.diff_files, result)
     unmatched = len(result.reviews) - len(anchored)
     if unmatched:
@@ -280,7 +268,7 @@ def filter_findings(anchored: list[Finding]) -> list[Finding]:
 def dedupe_against_posted(
     kept: list[Finding], comment_index: ExistingComments, label: str, agent_display: str
 ) -> list[Finding]:
-    """Fingerprint each finding and drop the ones already posted in a previous run."""
+    """Fingerprint each finding and drop the ones a previous run already posted."""
     for comment in kept:
         comment["fingerprint"] = compute_fingerprint(comment["path"], comment["anchor"], label)
     fresh = drop_already_posted(kept, comment_index)
@@ -295,8 +283,8 @@ def dedupe_against_posted(
 def format_findings(fresh: list[Finding], label: str) -> list[Finding]:
     """Render each finding's comment body in place, and record which agent filed it.
 
-    `agent` is kept as a field of its own (not only inside the rendered `body`) so the
-    summary comment can label findings without parsing the header back apart.
+    `agent` stays a field of its own so the summary comment can label findings without
+    parsing the rendered header back apart.
     """
     for comment in fresh:
         comment["agent"] = label
@@ -315,8 +303,8 @@ def format_comment_body(severity: str, rule_id: str, review_comment: str, agent_
 
 @lru_cache(maxsize=None)
 def load_system_prompt(slug: str) -> str:
-    """Agent-specific rules followed by the shared contract, which stays last so the
-    output format is the most recent instruction the model sees."""
+    """Agent rules then the shared contract, which stays last so the output format is the
+    most recent instruction the model sees."""
     agent_prompt = (PROMPTS_DIR / f"{slug}.md").read_text()
     common_prompt = (PROMPTS_DIR / COMMON_PROMPT_FILE).read_text()
     return f"{agent_prompt}\n\n{common_prompt}"

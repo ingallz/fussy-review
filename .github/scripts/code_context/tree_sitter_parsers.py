@@ -1,8 +1,7 @@
 """Per-extension tree-sitter parser factory.
 
-Grammar packages are imported lazily and every failure degrades to `None`, so a
-missing or incompatible grammar costs the caller its AST context rather than the
-whole review run.
+Grammars are imported lazily and every failure degrades to `None`, so a missing or
+incompatible one costs the caller its AST context rather than the whole review run.
 """
 
 import logging
@@ -14,12 +13,11 @@ if TYPE_CHECKING:
 
 _log = logging.getLogger(__name__)
 
-# ponytail: lazy-loaded tree-sitter parsers per extension with safe fallback if dependencies missing
 _PARSERS = {}
 
 
 def get_parser_for_file(file_path: str) -> "Parser | None":
-    """Return a cached tree-sitter parser for the file's extension, or None."""
+    """Return a cached parser for the file's extension, or None if unsupported."""
     ext = Path(file_path).suffix.lower()
     loader = _LANGUAGE_LOADERS.get(ext)
     if not loader:
@@ -72,8 +70,6 @@ def _load_go_language(_ext):
     return tsgo.language()
 
 
-# Dispatch table for the loaders above, so it lives beside them rather than in the
-# constants block: naming a function requires that function to already be defined.
 _LANGUAGE_LOADERS = {
     ".py": _load_python_language,
     ".js": _load_javascript_language,
