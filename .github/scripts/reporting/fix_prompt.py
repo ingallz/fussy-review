@@ -1,5 +1,9 @@
-"""Renders a whole run's findings into one copy-paste prompt for an AI coding agent,
-posted as a single PR conversation comment when `POST_FIX_PROMPT` is enabled."""
+"""Renders a whole run's findings into one copy-paste prompt for an AI coding agent.
+
+`render_fix_prompt` is the prompt itself; `build_fix_prompt` wraps it for GitHub, where it
+is posted as a single PR conversation comment when `POST_FIX_PROMPT` is enabled. An IDE
+copies the unwrapped prompt to the clipboard instead, so it has no wrapper and no size cap.
+"""
 
 import re
 from typing import Callable
@@ -14,7 +18,7 @@ MAX_COMMENT_CHARS = 65_000
 _REQUIREMENTS = """\
 1. Fix every finding listed below — work through them all, skipping none.
 2. Locate each one by its `file` path, line number, and the quoted code. Line numbers
-   refer to the pull request's head commit and may have shifted since; when the line
+   refer to the revision that was reviewed and may have shifted since; when the line
    number and the quoted code disagree, trust the quoted code.
 3. Address findings in severity order: ⛔ blocker first, then ⚠️ warning, then 💡 nit.
 4. Keep each change minimal and scoped to its finding. Do not reformat, rename, or
@@ -26,26 +30,6 @@ _REQUIREMENTS = """\
 7. When you are done, run the project's linter and test suite, and fix anything you broke.
 8. Finish with a short report: what you changed for each finding, and which findings you
    rejected and why."""
-
-
-def build_fix_prompt(findings: list[Finding], repo: str, pr_number: str) -> str:
-    """Build the summary comment: a collapsed disclosure holding one fenced prompt.
-
-    `findings` must already be render-ready, carrying the fields `format_findings` sets
-    upstream. Truncated least-severe-first to fit `MAX_COMMENT_CHARS`.
-    """
-    # Measured against the worst case (every finding kept, omission note present) so the
-    # reserved budget can only overestimate what the wrapper actually costs.
-    worst_case_wrapper = _wrap_in_details(
-        _build_header("", len(findings), len(findings), repo, pr_number),
-        len(findings),
-        findings,
-    )
-    budget = max(MAX_COMMENT_CHARS - len(worst_case_wrapper), 0)
-    body, kept = _render_findings(findings, budget)
-    omitted = len(findings) - len(kept)
-    total = len(kept)
-    return _wrap_in_details(_build_header(body, total, omitted, repo, pr_number), total, kept)
 
 
 def _wrap_in_details(header: str, total: int, kept: list[Finding]) -> str:
@@ -72,11 +56,11 @@ def _severity_breakdown(findings: list[Finding]) -> str:
     return ", ".join(f"{count} {label}" for label, count in counts if count)
 
 
-def _build_header(body: str, total: int, omitted: int, repo: str, pr_number: str) -> str:
+def _build_header(body: str, total: int, omitted: int, scope_label: str) -> str:
     """The text inside the fence: task description, requirements, findings body."""
     header = "\n\n".join([
-        f"Fix the {total} code review finding(s) below in the repository `{repo}` "
-        f"(pull request #{pr_number}), reported by an automated multi-agent review of the PR diff.",
+        f"Fix the {total} code review finding(s) below in {scope_label}, reported by an "
+        "automated multi-agent review of the diff.",
         "## Requirements",
         _REQUIREMENTS,
         "## Findings",
@@ -161,3 +145,31 @@ def _fence_for(text: str, minimum: int = 3) -> str:
     """Shortest backtick run that can delimit `text` without being closed early by it."""
     longest = max((len(run) for run in re.findall(r"`+", text)), default=0)
     return "`" * max(minimum, longest + 1)
+
+
+def render_fix_prompt(findings: list[Finding], scope_label: str) -> str:
+    """The prompt on its own: task, requirements, and every finding grouped by file.
+
+    `findings` must already be render-ready, carrying the fields `_format_findings` sets
+    upstream. Nothing is dropped — a clipboard has no size limit to fit.
+    """
+    if not findings:
+        return ""
+    return _build_header(_render_sections(sorted(findings, key=_rank)), len(findings), 0, scope_label)
+
+
+def build_fix_prompt(findings: list[Finding], scope_label: str) -> str:
+    """The prompt wrapped for GitHub: a collapsed disclosure holding one fenced block.
+
+    Truncated least-severe-first to fit `MAX_COMMENT_CHARS`, since GitHub rejects an
+    over-long body outright and losing a nit beats losing the whole comment.
+    """
+    # Measured against the worst case (every finding kept, omission note present) so the
+    # reserved budget can only overestimate what the wrapper actually costs.
+    worst_case_wrapper = _wrap_in_details(
+        _build_header("", len(findings), len(findings), scope_label), len(findings), findings,
+    )
+    budget = max(MAX_COMMENT_CHARS - len(worst_case_wrapper), 0)
+    body, kept = _render_findings(findings, budget)
+    omitted = len(findings) - len(kept)
+    return _wrap_in_details(_build_header(body, len(kept), omitted, scope_label), len(kept), kept)

@@ -3,15 +3,18 @@
 Parsing lives in `env_readers`, per-setting validation in `config_resolvers`.
 """
 
+import logging
 import os
 from pathlib import Path
 
 from config_resolvers import (
-    parse_agents_config, resolve_default_model, resolve_fuzzy_threshold,
+    parse_agents_config, parse_model_ladder, resolve_default_model, resolve_fuzzy_threshold,
     resolve_github_api_base, resolve_min_severity, resolve_provider,
 )
 from env_readers import bool_env, float_env, int_env
-from model_catalog import models_for
+from model_catalog import DEFAULT_RPM, models_for
+
+logger = logging.getLogger(__name__)
 
 # --- Provider and credentials ---
 KNOWN_PROVIDERS = ("gemini", "nvidia")
@@ -36,7 +39,11 @@ GITHUB_API_BASE = resolve_github_api_base(os.environ.get("GITHUB_API_BASE", ""),
 
 # --- Diff and context budgets ---
 MAX_DIFF_CHARS = int_env("MAX_DIFF_CHARS", 35000)
-MAX_CONCURRENT_AGENTS = int_env("MAX_CONCURRENT_AGENTS", 5)
+# Floored at MIN_CONCURRENT_AGENTS: this sizes two thread pools, and
+# `ThreadPoolExecutor(max_workers=0)` raises, which would take the whole run down rather
+# than merely reviewing sequentially.
+MIN_CONCURRENT_AGENTS = 1
+MAX_CONCURRENT_AGENTS = max(MIN_CONCURRENT_AGENTS, int_env("MAX_CONCURRENT_AGENTS", 25))
 # Hard cap per agent per chunk, mirroring the prompts' own cap so a verbose model can't flood the PR.
 MAX_COMMENTS_PER_AGENT = int_env("MAX_COMMENTS_PER_AGENT", 10)
 # Reference context budget: MAX_SCOPE_LINES drops one oversized scope's body,
@@ -69,7 +76,17 @@ _agents_config = parse_agents_config(
 AGENTS = [(slug, label) for slug, label in _ALL_AGENTS if _agents_config.get(slug, True)]
 
 # --- Model ladder ---
-_MODELS = models_for(AI_PROVIDER)
+# MODEL_LADDER_CONFIG lets a run pick its own order and add models the built-in catalog has
+# never heard of; a blank config (the default) keeps the provider's catalog ladder as-is.
+_CATALOG_MODELS = models_for(AI_PROVIDER)
+_MODEL_LADDER_CONFIG_RAW = os.environ.get("MODEL_LADDER_CONFIG", "")
+_parsed_model_ladder = parse_model_ladder(_MODEL_LADDER_CONFIG_RAW, _CATALOG_MODELS, DEFAULT_RPM)
+if _MODEL_LADDER_CONFIG_RAW.strip() and not _parsed_model_ladder:
+    logger.warning(
+        "MODEL_LADDER_CONFIG is set but has no valid model lines "
+        "(only blanks/comments?); falling back to the built-in catalog ladder."
+    )
+_MODELS = _parsed_model_ladder or _CATALOG_MODELS
 
 MODEL_HIERARCHY = [name for name, _ in _MODELS]
 RPM_LIMITS = dict(_MODELS)
@@ -82,12 +99,24 @@ if not MODEL_HIERARCHY:
 DEFAULT_MODEL = resolve_default_model(MODEL_HIERARCHY, _MODEL_OVERRIDE_ENV_VARS)
 
 # --- Request timeouts ---
-# NVIDIA's reasoning models routinely spend over a minute on a full chunk; Gemini's flash tier doesn't.
-GEMINI_TIMEOUT_S = 120
-NVIDIA_TIMEOUT_S = 300
-_DEFAULT_REQUEST_TIMEOUT_S = {"gemini": GEMINI_TIMEOUT_S, "nvidia": NVIDIA_TIMEOUT_S}
-REQUEST_TIMEOUT_S = int_env("REQUEST_TIMEOUT_S", _DEFAULT_REQUEST_TIMEOUT_S[AI_PROVIDER])
+# How long one request may take before it is abandoned and retried. Long enough for a reasoning
+# model to finish a full chunk, since cutting one off mid-answer turns a single slow request
+# into a whole retry-and-derank sequence and yields findings from a weaker model. Shared across
+# providers (no more per-provider override), so it is sized for NVIDIA's reasoning models, which
+# routinely run past a minute — Gemini finishes well within this window too.
+DEFAULT_REQUEST_TIMEOUT_S = 300
+MIN_REQUEST_TIMEOUT_S = 1
+REQUEST_TIMEOUT_S = max(MIN_REQUEST_TIMEOUT_S, int_env("REQUEST_TIMEOUT_S", DEFAULT_REQUEST_TIMEOUT_S))
 REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_S * 1000  # the Gemini SDK takes milliseconds
+
+# --- Retry policy ---
+# Failures tolerated on one model before dropping to the next in the ladder. A 429 or a
+# truncated generation usually clears on a retry, so spending several attempts on the preferred
+# model beats accepting findings from a weaker one. `ai_service` sizes the whole retry budget
+# from this, so the ladder stays reachable however high it is set.
+DEFAULT_ATTEMPTS_PER_MODEL = 5
+MIN_ATTEMPTS_PER_MODEL = 1
+ATTEMPTS_PER_MODEL = max(MIN_ATTEMPTS_PER_MODEL, int_env("ATTEMPTS_PER_MODEL", DEFAULT_ATTEMPTS_PER_MODEL))
 
 # --- Error classification (matched against the lowercased exception message) ---
 # Both spellings needed: the API's JSON error reason keeps the underscore, the SDK
