@@ -73,7 +73,11 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
                 time.sleep(wait)
                 attempt += 1
                 continue
-            _log.error(f"{method} {url} failed permanently with status {exc.code} after {attempt + 1} attempt(s).")
+            body = exc.read().decode(errors="replace") if exc.fp else ""
+            _log.error(
+                f"{method} {url} failed permanently with status {exc.code} after {attempt + 1} attempt(s). "
+                f"Response: {body}"
+            )
             raise
         except urllib.error.URLError as exc:
             if attempt < max_retries:
