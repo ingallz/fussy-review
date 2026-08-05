@@ -11,6 +11,10 @@ HTTP_TIMEOUT_SECONDS = 120
 RETRY_BACKOFF_BASE_SECONDS = 2.0
 RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 GITHUB_API_VERSION = "2022-11-28"
+# GitHub's secondary rate limit returns 403, not 429, and blocks *before* creating anything —
+# safe to retry even for POSTs that otherwise opt out of retries via max_retries=0.
+RATE_LIMIT_MAX_RETRIES = 2
+RATE_LIMIT_DEFAULT_WAIT_SECONDS = 60.0
 
 try:
     import certifi
@@ -64,6 +68,19 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
             with urllib.request.urlopen(req, **kwargs) as response:
                 return response.read()
         except urllib.error.HTTPError as exc:
+            body = exc.read().decode(errors="replace") if exc.fp else ""
+            is_rate_limited = exc.code == 403 and (
+                "rate limit" in body.lower() or exc.headers.get("Retry-After")
+            )
+            if is_rate_limited and attempt < RATE_LIMIT_MAX_RETRIES:
+                wait = float(exc.headers.get("Retry-After") or RATE_LIMIT_DEFAULT_WAIT_SECONDS)
+                _log.warning(
+                    f"{method} {url} hit a secondary rate limit, retrying in {wait:.0f}s... "
+                    f"(attempt {attempt + 1}/{RATE_LIMIT_MAX_RETRIES})"
+                )
+                time.sleep(wait)
+                attempt += 1
+                continue
             if attempt < max_retries and exc.code in RETRYABLE_STATUS_CODES:
                 wait = RETRY_BACKOFF_BASE_SECONDS * (2 ** attempt)
                 _log.warning(
@@ -73,7 +90,6 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
                 time.sleep(wait)
                 attempt += 1
                 continue
-            body = exc.read().decode(errors="replace") if exc.fp else ""
             _log.error(
                 f"{method} {url} failed permanently with status {exc.code} after {attempt + 1} attempt(s). "
                 f"Response: {body}"
