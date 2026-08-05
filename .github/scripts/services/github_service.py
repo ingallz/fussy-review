@@ -1,6 +1,7 @@
 import json
 import logging
 import re
+import time
 
 from config import GITHUB_API_BASE
 from diff_processing.diff_parser import ReviewComment
@@ -10,6 +11,12 @@ _log = logging.getLogger(__name__)
 
 GET_MAX_RETRIES = 3
 GITHUB_API_PAGE_SIZE = 100
+# GitHub's secondary rate limit can trigger on the number of sub-resources one request
+# creates, not just how often you call it — a single review with 80+ comments reliably
+# tripped it even after backoff, so large reviews go out in smaller batches with a pause
+# between them instead of one giant request.
+REVIEW_BATCH_SIZE = 15
+REVIEW_BATCH_DELAY_SECONDS = 20
 # Shorter than HTTP_TIMEOUT_SECONDS: this is the last, best-effort step of the run, so a
 # stall here shouldn't wedge it.
 _ISSUE_COMMENT_TIMEOUT_SECONDS = 30
@@ -78,8 +85,11 @@ def gh_list_review_comments(repo: str, pr_number: str, github_token: str) -> lis
 def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[ReviewComment], summary: str = "") -> None:
     """Post inline review comments using the Pull Request Review API.
 
-    `summary` becomes the review's top-level body, and can stand alone when there are no
-    inline comments to attach a note to (GitHub's COMMENT event needs a non-empty body).
+    `summary` becomes the top-level body of the first batch, and can stand alone when there
+    are no inline comments to attach a note to (GitHub's COMMENT event needs a non-empty body).
+
+    Comments go out in batches of `REVIEW_BATCH_SIZE`: see the constant's comment for why one
+    big review isn't safe to just retry past.
     """
     _validate_repo_and_pr(repo, pr_number)
     comments = comments or []
@@ -87,14 +97,14 @@ def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[
         print("  No comments to post.")
         return
     url = _repo_url("pulls", repo, pr_number, "/reviews")
-    body = {
-        "body": summary,
-        "event": "COMMENT",
-        "comments": comments,
-    }
-    gh_post_json(url, body, github_token)
-    summary_suffix = " (+ summary note)" if summary else ""
-    print(f"  Posted review with {len(comments)} inline comment(s).{summary_suffix}")
+    batches = [comments[i:i + REVIEW_BATCH_SIZE] for i in range(0, len(comments), REVIEW_BATCH_SIZE)] or [[]]
+    posted = 0
+    for i, batch in enumerate(batches):
+        gh_post_json(url, {"body": summary if i == 0 else "", "event": "COMMENT", "comments": batch}, github_token)
+        posted += len(batch)
+        print(f"  Posted review batch {i + 1}/{len(batches)}: {posted}/{len(comments)} inline comment(s) so far.")
+        if i < len(batches) - 1:
+            time.sleep(REVIEW_BATCH_DELAY_SECONDS)
 
 
 def gh_post_issue_comment(repo: str, pr_number: str, github_token: str, body: str) -> None:
