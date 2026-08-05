@@ -13,7 +13,7 @@ RETRYABLE_STATUS_CODES = {429, 500, 502, 503, 504}
 GITHUB_API_VERSION = "2022-11-28"
 # GitHub's secondary rate limit returns 403, not 429, and blocks *before* creating anything —
 # safe to retry even for POSTs that otherwise opt out of retries via max_retries=0.
-RATE_LIMIT_MAX_RETRIES = 2
+RATE_LIMIT_MAX_RETRIES = 3
 RATE_LIMIT_DEFAULT_WAIT_SECONDS = 60.0
 
 try:
@@ -73,7 +73,10 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
                 "rate limit" in body.lower() or exc.headers.get("Retry-After")
             )
             if is_rate_limited and attempt < RATE_LIMIT_MAX_RETRIES:
-                wait = float(exc.headers.get("Retry-After") or RATE_LIMIT_DEFAULT_WAIT_SECONDS)
+                retry_after = exc.headers.get("Retry-After")
+                # No explicit Retry-After from GitHub: back off harder each time, since a fixed
+                # wait already proved too short once for a heavy request (e.g. a multi-comment review).
+                wait = float(retry_after) if retry_after else RATE_LIMIT_DEFAULT_WAIT_SECONDS * (attempt + 1)
                 _log.warning(
                     f"{method} {url} hit a secondary rate limit, retrying in {wait:.0f}s... "
                     f"(attempt {attempt + 1}/{RATE_LIMIT_MAX_RETRIES})"
