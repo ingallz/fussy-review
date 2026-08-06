@@ -166,6 +166,8 @@ def build_fix_prompt(findings: list[Finding], scope_label: str) -> str:
     Truncated least-severe-first to fit `MAX_COMMENT_CHARS`, since GitHub rejects an
     over-long body outright and losing a nit beats losing the whole comment.
     """
+    if not findings:
+        return ""
     # Measured against the worst case (every finding kept, omission note present) so the
     # reserved budget can only overestimate what the wrapper actually costs.
     worst_case_wrapper = _wrap_in_details(

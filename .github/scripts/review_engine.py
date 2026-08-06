@@ -7,7 +7,7 @@ against it. Where that diff came from and where the findings go is the caller's 
 """
 
 import logging
-from concurrent.futures import ThreadPoolExecutor, as_completed
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, as_completed, wait
 from dataclasses import dataclass, field
 
 from agent_runner import ReviewContext, run_agent
@@ -22,6 +22,11 @@ _log = logging.getLogger(__name__)
 
 # What a run with nothing posted before it sees: every finding counts as new.
 EMPTY_COMMENT_INDEX = ExistingComments(set(), {})
+
+# Guards one chunk's reference-context build (file reads + tree-sitter parses) against a stuck
+# filesystem or lock; past this the chunk is skipped rather than wedging the whole prep pool
+# for every other chunk queued behind it.
+CONTEXT_BUILD_TIMEOUT_S = 30
 
 
 @dataclass
@@ -58,17 +63,48 @@ def _prepare_contexts(
 
     Done up front rather than per task because the five agents reviewing a chunk share one
     context: building it lazily would repeat the tree-sitter parse once per agent. Chunks don't
-    depend on each other, so they parse in a small pool instead of one at a time; `executor.map`
-    keeps the returned list in chunk order regardless of which one finishes first.
+    depend on each other, so they parse in a small pool instead of one at a time. Each chunk is
+    bounded by `CONTEXT_BUILD_TIMEOUT_S` and isolated from its siblings' failures, so one stuck
+    or broken chunk is logged and skipped rather than losing every other chunk's context too.
+
+    Submitted a worker at a time rather than all at once: a diff with hundreds of chunks would
+    otherwise queue hundreds of futures (each pinning its chunk text and context in memory)
+    behind a pool of `MAX_CONTEXT_PREP_WORKERS`, so in-flight work is capped at the pool size
+    instead of at the chunk count.
     """
     if not chunks:
         return []
     num_chunks = len(chunks)
-    with ThreadPoolExecutor(max_workers=min(num_chunks, MAX_CONTEXT_PREP_WORKERS)) as executor:
-        return list(executor.map(
-            lambda item: _build_context(item[0], item[1], num_chunks, comment_index, provider, reporter),
-            enumerate(chunks, 1),
-        ))
+    max_workers = min(num_chunks, MAX_CONTEXT_PREP_WORKERS)
+    with ThreadPoolExecutor(max_workers=max_workers) as executor:
+        pending = enumerate(chunks, 1)
+        future_to_idx: dict[Future, int] = {}
+        in_flight: set[Future] = set()
+
+        def submit_next() -> None:
+            idx, chunk = next(pending, (None, None))
+            if idx is None:
+                return
+            future = executor.submit(_build_context, idx, chunk, num_chunks, comment_index, provider, reporter)
+            future_to_idx[future] = idx
+            in_flight.add(future)
+
+        for _ in range(max_workers):
+            submit_next()
+
+        contexts: dict[int, ReviewContext] = {}
+        while in_flight:
+            done, in_flight = wait(in_flight, return_when=FIRST_COMPLETED)
+            for future in done:
+                idx = future_to_idx.pop(future)
+                try:
+                    contexts[idx] = future.result(timeout=CONTEXT_BUILD_TIMEOUT_S)
+                except Exception as exc:
+                    _log.warning(f"Chunk {idx}/{num_chunks} failed to build its reference context, skipping it: {exc}")
+                submit_next()
+    # `contexts` fills in completion order; sorted() restores chunk order so the review still
+    # works through the diff front to back regardless of which chunk finished prep first.
+    return [contexts[idx] for idx in sorted(contexts)]
 
 
 def _collect(futures, reporter: ReviewReporter) -> RunResult:

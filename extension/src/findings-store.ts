@@ -29,6 +29,7 @@ export class FindingsStore implements vscode.Disposable {
   private seen = new Set<string>();
   private prompt = '';
   private currentSummary: RunSummary | undefined;
+  private totalCount = 0;
 
   readonly onFindingsChanged = this.findingsChanged.event;
 
@@ -37,7 +38,7 @@ export class FindingsStore implements vscode.Disposable {
   }
 
   get total(): number {
-    return [...this.byPath.values()].reduce((sum, findings) => sum + findings.length, 0);
+    return this.totalCount;
   }
 
   get fixPrompt(): string {
@@ -66,6 +67,7 @@ export class FindingsStore implements vscode.Disposable {
   startRun(summary: RunSummary): void {
     this.byPath.clear();
     this.seen.clear();
+    this.totalCount = 0;
     this.prompt = '';
     this.currentSummary = summary;
     this.findingsChanged.fire();
@@ -101,6 +103,7 @@ export class FindingsStore implements vscode.Disposable {
       added += 1;
     }
     if (added) {
+      this.totalCount += added;
       this.findingsChanged.fire();
     }
   }
@@ -113,6 +116,7 @@ export class FindingsStore implements vscode.Disposable {
   clear(): void {
     this.byPath.clear();
     this.seen.clear();
+    this.totalCount = 0;
     this.prompt = '';
     this.currentSummary = undefined;
     this.findingsChanged.fire();

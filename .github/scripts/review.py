@@ -9,11 +9,12 @@ same engine driven from an IDE against the local working tree.
 import logging
 import sys
 from concurrent.futures import ThreadPoolExecutor
+from typing import Callable
 
 from config import DEFAULT_MODEL, GITHUB_TOKEN, POST_FIX_PROMPT, PR_NUMBER, REPO
 from diff_processing.comment_filters import index_existing_comments, merge_duplicate_lines
 from diff_processing.diff_parser import Finding
-from reporting import ConsoleReporter, build_fix_prompt
+from reporting import ConsoleReporter, ReviewReporter, build_fix_prompt
 from review_engine import review_diff
 from services.github_service import (
     gh_get_diff, gh_list_review_comments, gh_post_issue_comment, gh_post_review,
@@ -78,26 +79,27 @@ def post_findings(findings: list[Finding], quota_exhausted: int = 0) -> int:
     return 0
 
 
-def post_summary_comment(findings: list[Finding]) -> None:
+def post_summary_comment(
+    findings: list[Finding],
+    scope_label: str,
+    post_comment_fn: Callable[[str, str, str, str], None] = gh_post_issue_comment,
+) -> None:
     """Post the run's findings as one ready-to-paste prompt for an AI coding agent.
 
     Best-effort: a convenience on top of the inline review, so a failure only warns.
+    `post_comment_fn` defaults to the real GitHub call but can be swapped in tests.
     """
     if not findings:
         return
-    scope_label = f"the repository `{REPO}` (pull request #{PR_NUMBER})"
     print(f"\n  Posting fix-it prompt summarising {len(findings)} finding(s)…")
     try:
-        gh_post_issue_comment(REPO, PR_NUMBER, GITHUB_TOKEN, build_fix_prompt(findings, scope_label))
+        post_comment_fn(REPO, PR_NUMBER, GITHUB_TOKEN, build_fix_prompt(findings, scope_label))
     except Exception as exc:
         print(f"  ⚠️  Failed to post the summary comment: {exc}", file=sys.stderr)
 
 
-def main():
-    # Without this the modules' warnings are discarded and the CI log shows no reason for silence.
-    logging.basicConfig(level=logging.INFO, format="    %(levelname)s %(message)s", stream=sys.stderr)
-    validate_required_env()
-
+def run_review(reporter: ReviewReporter, post_fix_prompt: bool = POST_FIX_PROMPT) -> int:
+    """Fetch the diff, run the review, post the results, and return the process exit code."""
     print(f"Fetching diff and existing review comments for PR #{PR_NUMBER} in {REPO}…")
     diff, existing_comments = fetch_diff_and_comments()
     comment_index = index_existing_comments(existing_comments)
@@ -107,17 +109,18 @@ def main():
     )
 
     result = review_diff(
-        diff, PROVIDER, reporter=ConsoleReporter(), comment_index=comment_index, starting_model=DEFAULT_MODEL,
+        diff, PROVIDER, reporter=reporter, comment_index=comment_index, starting_model=DEFAULT_MODEL,
     )
 
     failures = result.failures + post_findings(result.findings, result.quota_exhausted)
 
-    if POST_FIX_PROMPT:
-        post_summary_comment(result.findings)
+    if post_fix_prompt:
+        scope_label = f"the repository `{REPO}` (pull request #{PR_NUMBER})"
+        post_summary_comment(result.findings, scope_label)
 
     if failures:
         print(f"\n❌ {failures} agent run(s) failed. See warnings above.", file=sys.stderr)
-        sys.exit(1)
+        return 1
 
     if result.quota_exhausted:
         print(
@@ -128,6 +131,14 @@ def main():
         )
 
     print("\nDone ✅")
+    return 0
+
+
+def main():
+    # Without this the modules' warnings are discarded and the CI log shows no reason for silence.
+    logging.basicConfig(level=logging.INFO, format="    %(levelname)s %(message)s", stream=sys.stderr)
+    validate_required_env()
+    sys.exit(run_review(ConsoleReporter()))
 
 
 if __name__ == "__main__":

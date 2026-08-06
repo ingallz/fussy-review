@@ -44,6 +44,32 @@ function isSeverity(value: unknown): value is Severity {
 }
 
 /**
+ * Whether `value` has the shape `save` needs to process safely.
+ *
+ * Each field is checked for its expected type rather than trusted, so a malformed message
+ * (e.g. `agents` sent as `null` or a string) is rejected outright instead of falling through
+ * to a per-field default that could silently corrupt settings — `agents` in particular, where
+ * anything that is not a plain object would make `readAgents` treat every agent as enabled.
+ */
+function isSaveMessage(value: unknown): value is SaveMessage {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const message = value as Record<string, unknown>;
+  // `typeof null === 'object'`, so `agents` needs the extra `!== null` the other fields don't.
+  const agentsIsObject = typeof message.agents === 'object' && message.agents !== null;
+  return (
+    message.type === 'save' &&
+    (message.provider === undefined || typeof message.provider === 'string') &&
+    (message.model === undefined || typeof message.model === 'string') &&
+    (message.modelLadder === undefined || typeof message.modelLadder === 'string') &&
+    (message.agents === undefined || agentsIsObject) &&
+    (message.minSeverity === undefined || typeof message.minSeverity === 'string') &&
+    (message.apiKey === undefined || typeof message.apiKey === 'string')
+  );
+}
+
+/**
  * Normalize the agent map to exactly the known slugs.
  *
  * Rebuilt from `REVIEW_AGENTS` rather than trusting the page's keys, so a stray key cannot end
@@ -131,7 +157,12 @@ export class SettingsPanel {
         await this.postState('state');
         break;
       case 'save':
-        await this.save(message as SaveMessage);
+        if (!isSaveMessage(message)) {
+          this.log.warn('Ignoring malformed "save" message from the settings webview.');
+          void vscode.window.showWarningMessage('Fussy Review: could not save settings — the request was malformed.');
+          break;
+        }
+        await this.save(message);
         break;
       case 'clearKey':
         if (isProvider(typed.provider)) {

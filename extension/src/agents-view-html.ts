@@ -85,13 +85,18 @@ function buildScript(glyphsJson: string): string {
 
   const SECONDS_PRECISION_THRESHOLD_MS = 10000;
   const ERROR_TRUNCATE_LENGTH = 220;
-  const formatSeconds = (ms) => (ms / 1000).toFixed(ms < SECONDS_PRECISION_THRESHOLD_MS ? 1 : 0) + 's';
+  const formatSeconds = (ms) => {
+    const msNum = Number(ms);
+    if (!Number.isFinite(msNum)) return '?s';
+    const useHighPrecision = msNum < SECONDS_PRECISION_THRESHOLD_MS;
+    return (msNum / 1000).toFixed(useHighPrecision ? 1 : 0) + 's';
+  };
   // Drop the org prefix: 'minimaxai/minimax-m3' is only ever ambiguous with itself here, and
   // the sidebar is too narrow to spend characters on the vendor.
   const stripOrgPrefix = (model) => (model || '').split('/').pop();
-  const formatFindings = (a) => {
-    const dropped = a.reported - a.kept;
-    const base = a.kept === 0 ? 'clean' : a.kept + (a.kept === 1 ? ' finding' : ' findings');
+  const formatFindings = (agent) => {
+    const dropped = agent.reported - agent.kept;
+    const base = agent.kept === 0 ? 'clean' : agent.kept + (agent.kept === 1 ? ' finding' : ' findings');
     return base + (dropped > 0 ? ' \\u00b7 ' + dropped + ' dropped' : '');
   };
 
@@ -101,15 +106,14 @@ function buildScript(glyphsJson: string): string {
     if (!agent) return '';
     if (agent.phase === 'off') return 'off';
     if (agent.phase === 'throttled') {
-      // \`?? 0\` rather than a truthy check: a non-number (missing/null) throttledUntil must not
-      // reach the subtraction below, or \`formatSeconds\` renders 'NaNs'.
-      const throttledUntil = agent.throttledUntil ?? 0;
-      const left = throttledUntil ? Math.max(0, throttledUntil - now) : 0;
+      // Folds "not set yet" and "already past" into the same zero result, so there is one
+      // numeric expression here instead of a fallback plus a separate truthy guard.
+      const left = Math.max(0, (agent.throttledUntil ?? 0) - now);
       return 'rate limit \\u00b7 ' + formatSeconds(left) + ' left';
     }
     if (agent.phase === 'running') {
-      const startedAt = agent.startedAt ?? null;
-      return 'waiting on model' + (startedAt ? ' \\u00b7 ' + formatSeconds(now - startedAt) : '');
+      const hasStarted = agent.startedAt != null;
+      return 'waiting on model' + (hasStarted ? ' \\u00b7 ' + formatSeconds(now - agent.startedAt) : '');
     }
     // Says *why* it is idle: it finished a part and is waiting for a free slot, not stalled.
     if (agent.phase === 'queued') {
@@ -202,8 +206,8 @@ function buildScript(glyphsJson: string): string {
     }
     // Counted in requests, not agents: one agent can hold several slots at once, so counting
     // rows would show a free slot that does not exist and make a queued agent look stalled.
-    const inFlightCount = agents.reduce((n, a) => n + (a.inFlight || 0), 0);
-    const throttledCount = agents.filter((a) => a.phase === 'throttled').length;
+    const inFlightCount = agents.reduce((n, agent) => n + (agent.inFlight || 0), 0);
+    const throttledCount = agents.filter((agent) => agent.phase === 'throttled').length;
     const queued = agents.filter((a) => a.phase === 'queued').length;
     const enabledCount = agents.filter((a) => a.phase !== 'off').length;
     const summaryParts = [inFlightCount + '/' + concurrency + ' slots busy'];
@@ -228,8 +232,8 @@ function buildScript(glyphsJson: string): string {
     // malformed snapshot from the extension host must not crash the whole render.
     agents = (m.agents || []).filter((a) => a != null);
     running = m.running;
-    rpm = m.rpm || 0;
-    primaryModel = m.primaryModel || '';
+    rpm = m.rpm ?? 0;
+    primaryModel = m.primaryModel ?? '';
     concurrency = m.concurrency;
     const slider = document.getElementById('concurrency');
     if (document.activeElement !== slider) slider.value = String(m.concurrency);

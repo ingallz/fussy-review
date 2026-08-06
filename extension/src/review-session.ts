@@ -29,6 +29,17 @@ export interface SessionTargets {
   agentsView: AgentsViewProvider;
 }
 
+/** Best a caught value can tell us, whether it's a real `Error` or something else entirely. */
+function errorMessage(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** Log `message` and show it to the user, both prefixed the same way across this class. */
+function reportError(log: vscode.LogOutputChannel, message: string): void {
+  log.error(message);
+  void vscode.window.showErrorMessage(`Fussy Review: ${message}`);
+}
+
 export class ReviewSession {
   private readonly runner: ReviewRunner;
   private readonly resolveApiKey: typeof resolveApiKey;
@@ -137,16 +148,20 @@ export class ReviewSession {
       env = await resolvePythonEnv(this.context, settings.pythonPath, this.log);
       env = await ensureDependencies(this.context, env, settings.provider, settings.pythonPath, this.log);
     } catch (error) {
-      const message = error instanceof DependencyError ? error.message : String(error);
-      this.log.error(message);
-      void vscode.window.showErrorMessage(`Fussy Review: ${message}`);
+      reportError(this.log, error instanceof DependencyError ? error.message : String(error));
       return undefined;
     }
     if (!env) {
       return undefined; // the user declined the dependency install
     }
 
-    const apiKey = await this.resolveApiKey(this.context, settings.provider);
+    let apiKey: string | undefined;
+    try {
+      apiKey = await this.resolveApiKey(this.context, settings.provider);
+    } catch (error) {
+      reportError(this.log, `Could not resolve an API key: ${errorMessage(error)}`);
+      return undefined;
+    }
     return apiKey === undefined ? undefined : { env, apiKey };
   }
 
@@ -228,6 +243,11 @@ export class ReviewSession {
           }
         },
       );
+    } catch (error) {
+      // The runner can reject before spawning anything at all (already running, circuit
+      // breaker open, rate-limited) — surface that the same way a mid-run failure is surfaced,
+      // rather than letting it fall out as an unhandled rejection.
+      reportError(this.log, errorMessage(error));
     } finally {
       // Cancelling kills the engine mid-request, so agents left mid-flight get no closing event
       // and would otherwise spin in the sidebar forever.

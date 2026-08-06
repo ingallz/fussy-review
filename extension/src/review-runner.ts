@@ -86,6 +86,15 @@ async function preparePathsFile(paths: string[]): Promise<string | undefined> {
   return file;
 }
 
+/** Best-effort cleanup shared by both places `run()` can bail out; a leftover temp file is harmless. */
+function cleanupPathsFile(pathsFile: string | undefined): void {
+  if (pathsFile) {
+    fs.promises.unlink(pathsFile).catch(() => {
+      // Best-effort cleanup; a leftover temp file is harmless.
+    });
+  }
+}
+
 /**
  * How long one review may run before it is treated as hung and killed.
  *
@@ -227,11 +236,7 @@ export class ReviewRunner {
       onEvent({ event: 'run_failed', error: `Could not start ${env.executable}: ${message}` });
       this.recordOutcome(false);
       this.lastRunFinishedAt = Date.now();
-      if (pathsFile) {
-        fs.promises.unlink(pathsFile).catch(() => {
-          // Best-effort cleanup; a leftover temp file is harmless.
-        });
-      }
+      cleanupPathsFile(pathsFile);
       return { completed: true, exitCode: -1 };
     }
     this.child = child;
@@ -314,11 +319,7 @@ export class ReviewRunner {
       if (killTimer) {
         clearTimeout(killTimer);
       }
-      if (pathsFile) {
-        fs.promises.unlink(pathsFile).catch(() => {
-          // Best-effort cleanup; a leftover temp file is harmless.
-        });
-      }
+      cleanupPathsFile(pathsFile);
       cancellation.dispose();
       this.child = undefined;
       this.lastRunFinishedAt = Date.now();

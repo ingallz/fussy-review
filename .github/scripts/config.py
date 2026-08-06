@@ -47,7 +47,10 @@ MAX_CONCURRENT_AGENTS = max(MIN_CONCURRENT_AGENTS, int_env("MAX_CONCURRENT_AGENT
 # Separate, smaller cap for the context-prep pool: that pool does CPU-bound tree-sitter
 # parsing and disk reads, not model calls, so it shouldn't scale with MAX_CONCURRENT_AGENTS
 # (which is sized for the model provider's RPM budget, paced by ai_service's token bucket).
-MAX_CONTEXT_PREP_WORKERS = min(MAX_CONCURRENT_AGENTS, 8)
+DEFAULT_CONTEXT_PREP_WORKERS_CAP = 8
+MAX_CONTEXT_PREP_WORKERS = min(
+    MAX_CONCURRENT_AGENTS, int_env("MAX_CONTEXT_PREP_WORKERS_CAP", DEFAULT_CONTEXT_PREP_WORKERS_CAP)
+)
 # Hard cap per agent per chunk, mirroring the prompts' own cap so a verbose model can't flood the PR.
 MAX_COMMENTS_PER_AGENT = int_env("MAX_COMMENTS_PER_AGENT", 10)
 # Reference context budget: MAX_SCOPE_LINES drops one oversized scope's body,
@@ -109,7 +112,10 @@ DEFAULT_MODEL = resolve_default_model(MODEL_HIERARCHY, _MODEL_OVERRIDE_ENV_VARS)
 # providers (no more per-provider override), so it is sized for NVIDIA's reasoning models, which
 # routinely run past a minute — Gemini finishes well within this window too.
 DEFAULT_REQUEST_TIMEOUT_S = 300
-MIN_REQUEST_TIMEOUT_S = 1
+# A misconfigured REQUEST_TIMEOUT_S of 0 or 1 would trip on every real request against a
+# reasoning model, burning the whole ATTEMPTS_PER_MODEL budget on requests that were never
+# going to succeed. Floored well above the fastest plausible response instead of at 1.
+MIN_REQUEST_TIMEOUT_S = 30
 REQUEST_TIMEOUT_S = max(MIN_REQUEST_TIMEOUT_S, int_env("REQUEST_TIMEOUT_S", DEFAULT_REQUEST_TIMEOUT_S))
 REQUEST_TIMEOUT_MS = REQUEST_TIMEOUT_S * 1000  # the Gemini SDK takes milliseconds
 

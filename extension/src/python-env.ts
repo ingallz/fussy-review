@@ -52,6 +52,9 @@ const INSTALL_BUTTON_LABEL = 'Install now';
 const DEFAULT_RUN_TIMEOUT_MS = 30_000;
 /** Venv creation and `pip install` can legitimately take much longer than a version check. */
 const INSTALL_RUN_TIMEOUT_MS = 120_000;
+/** Interpreter checks in flight at once: each spawns a subprocess, so an unbounded fan-out
+ * over a long candidate list risks exhausting file descriptors or process limits. */
+const CANDIDATE_PROBE_CONCURRENCY = 4;
 
 export interface PythonEnv {
   /** Interpreter to run `local_review.py` with. */
@@ -82,7 +85,13 @@ function run(
 ): Promise<{ code: number; output: string }> {
   return new Promise((resolve) => {
     log.debug(`$ ${executable} ${args.join(' ')}`);
-    const child = spawn(executable, args, { env: process.env, timeout: timeoutMs });
+    let child;
+    try {
+      child = spawn(executable, args, { env: process.env, timeout: timeoutMs });
+    } catch (error) {
+      resolve({ code: -1, output: error instanceof Error ? error.message : String(error) });
+      return;
+    }
     let output = '';
     let settled = false;
     const collect = (chunk: Buffer) => {
@@ -163,6 +172,41 @@ async function isUsableInterpreter(executable: string, log: vscode.LogOutputChan
   return code === 0;
 }
 
+/**
+ * Run `fn` over `items`, at most `limit` calls in flight at once, preserving result order.
+ *
+ * A plain `Promise.all(items.map(fn))` would fire every call at once regardless of how long
+ * `items` is; this keeps concurrency bounded however many candidates there are.
+ */
+async function mapWithConcurrencyLimit<T, R>(items: T[], limit: number, fn: (item: T) => Promise<R>): Promise<R[]> {
+  const results: R[] = new Array(items.length);
+  let nextIndex = 0;
+  async function worker(): Promise<void> {
+    for (let index = nextIndex++; index < items.length; index = nextIndex++) {
+      results[index] = await fn(items[index]);
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return results;
+}
+
+/**
+ * The first `candidates` entry that is a usable interpreter, checked concurrently rather than
+ * one at a time: each check is a subprocess spawn bounded by `DEFAULT_RUN_TIMEOUT_MS`, so a
+ * sequential scan pays that timeout in full for every unusable candidate ahead of a good one.
+ * Bounded to `CANDIDATE_PROBE_CONCURRENCY` in flight regardless of how many candidates there
+ * are, so a long candidate list can't spawn dozens of processes at once. Priority order is
+ * preserved by picking the earliest candidate whose check succeeded, not whichever check
+ * happens to finish first.
+ */
+async function firstUsableInterpreter(candidates: string[], log: vscode.LogOutputChannel): Promise<string | undefined> {
+  const usable = await mapWithConcurrencyLimit(candidates, CANDIDATE_PROBE_CONCURRENCY, (candidate) =>
+    isUsableInterpreter(candidate, log),
+  );
+  const index = usable.findIndex(Boolean);
+  return index === -1 ? undefined : candidates[index];
+}
+
 async function missingImports(executable: string, provider: Provider, log: vscode.LogOutputChannel): Promise<string[]> {
   const moduleSet = _MODULE_SET_BY_PROVIDER[provider];
   const probe = _PROBE_BY_PROVIDER[provider];
@@ -201,16 +245,15 @@ export async function resolvePythonEnv(
     .getConfiguration('python')
     .get<string>('defaultInterpreterPath', '')
     .trim();
-  const candidates = candidateInterpreters(configuredPath, managedVenvPython, fromPythonExtension);
+  const candidates = candidateInterpreters(configuredPath, managedVenvPython, fromPythonExtension).filter((candidate) => {
+    const isMissingManagedVenv = candidate === managedVenvPython && !fs.existsSync(managedVenvPython);
+    return !isMissingManagedVenv;
+  });
 
-  for (const candidate of candidates) {
-    if (candidate === managedVenvPython && !fs.existsSync(managedVenvPython)) {
-      continue;
-    }
-    if (await isUsableInterpreter(candidate, log)) {
-      log.info(`Using Python interpreter: ${candidate}`);
-      return { executable: candidate, ...engine };
-    }
+  const winner = await firstUsableInterpreter(candidates, log);
+  if (winner) {
+    log.info(`Using Python interpreter: ${winner}`);
+    return { executable: winner, ...engine };
   }
 
   throw new DependencyError(
