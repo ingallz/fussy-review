@@ -305,7 +305,7 @@ const SCRIPT = `
     const catalog = MODEL_CATALOG[checked('provider') || 'gemini'] || [];
     const rpmInput = $('#model-add-rpm').value;
     const parsedRpm = Number(rpmInput);
-    const hasRpmOverride = rpmInput !== '' && parsedRpm > 0;
+    const hasRpmOverride = rpmInput !== '' && Number.isFinite(parsedRpm) && parsedRpm > 0;
     const catalogRpm = catalog.find((m) => m.name === name)?.rpm;
     const rpm = hasRpmOverride ? Math.round(parsedRpm) : catalogRpm ?? DEFAULT_MODEL_RPM;
     models = models.filter((m) => m.name !== name);

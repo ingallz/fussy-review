@@ -34,6 +34,11 @@ _BASE_REF_CANDIDATES = ("origin/HEAD", "origin/main", "origin/master", "main", "
 # which the agents are meant to read, and any of which would swallow the diff budget.
 _MAX_UNTRACKED_BYTES = 200_000
 
+# Each untracked file costs one `git diff --no-index` subprocess; past this count (an
+# untracked `node_modules` or build directory, say) that fan-out dominates wall time, so the
+# rest are skipped rather than diffed.
+_MAX_UNTRACKED_FILES = 500
+
 
 class GitError(RuntimeError):
     """A git invocation that failed in a way the caller has to surface to the user."""
@@ -91,9 +96,11 @@ def _diff_untracked(repo_root: str, paths: tuple[str, ...]) -> str:
     `+++ b/<path>` header the tracked diffs use, so nothing downstream can tell them apart.
     """
     blocks = []
-    for path in _untracked_files(repo_root):
-        if paths and not _is_within_paths(path, paths):
-            continue
+    candidates = [path for path in _untracked_files(repo_root) if not paths or _is_within_paths(path, paths)]
+    if len(candidates) > _MAX_UNTRACKED_FILES:
+        _log.info(f"Skipping {len(candidates) - _MAX_UNTRACKED_FILES:,} untracked file(s) past the {_MAX_UNTRACKED_FILES:,}-file limit.")
+        candidates = candidates[:_MAX_UNTRACKED_FILES]
+    for path in candidates:
         absolute = os.path.join(repo_root, path)
         try:
             if os.path.getsize(absolute) > _MAX_UNTRACKED_BYTES:

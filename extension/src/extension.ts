@@ -25,11 +25,11 @@ import { ReviewStatusBar } from './status-bar';
 
 /** The provider currently selected in settings, with its display label looked up alongside it. */
 function resolveCurrentProvider(): { provider: Provider; label: string } {
-  const { provider } = readSettings();
-  if (!PROVIDER_KEYS[provider]) {
-    throw new Error(`Invalid or missing provider in settings: ${provider}`);
+  const { provider: providerId } = readSettings();
+  if (!PROVIDER_KEYS[providerId]) {
+    throw new Error(`Invalid or missing provider in settings: ${providerId}`);
   }
-  return { provider, label: PROVIDER_KEYS[provider].label };
+  return { provider: providerId, label: PROVIDER_KEYS[providerId].label };
 }
 
 async function copyFixPrompt(store: FindingsStore): Promise<void> {
@@ -62,29 +62,31 @@ async function reviewCurrentFile(session: ReviewSession, watcher: ChangeWatcher)
 }
 
 async function setApiKey(context: vscode.ExtensionContext): Promise<void> {
-  const { provider, label } = resolveCurrentProvider();
-  if (await promptForApiKey(context, provider)) {
-    void vscode.window.showInformationMessage(`Fussy Review: ${label} API key saved to this editor's secret storage.`);
+  const { provider: providerId, label: providerLabel } = resolveCurrentProvider();
+  if (await promptForApiKey(context, providerId)) {
+    void vscode.window.showInformationMessage(
+      `Fussy Review: ${providerLabel} API key saved to this editor's secret storage.`,
+    );
   }
 }
 
 async function forgetApiKey(context: vscode.ExtensionContext): Promise<void> {
-  const { provider, label } = resolveCurrentProvider();
-  await clearApiKey(context, provider);
-  void vscode.window.showInformationMessage(`Fussy Review: stored ${label} key removed.`);
+  const { provider: providerId, label: providerLabel } = resolveCurrentProvider();
+  await clearApiKey(context, providerId);
+  void vscode.window.showInformationMessage(`Fussy Review: stored ${providerLabel} key removed.`);
 }
 
 async function installDependenciesCommand(
   context: vscode.ExtensionContext,
   log: vscode.LogOutputChannel,
 ): Promise<void> {
-  const { pythonPath } = readSettings();
+  const { pythonPath: pythonExecutablePath } = readSettings();
   try {
-    const executable = await vscode.window.withProgress(
+    const pythonExecutable = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: 'Fussy Review: installing Python dependencies…' },
-      () => installDependencies(context, pythonPath, log),
+      () => installDependencies(context, pythonExecutablePath, log),
     );
-    void vscode.window.showInformationMessage(`Fussy Review: dependencies installed into ${executable}.`);
+    void vscode.window.showInformationMessage(`Fussy Review: dependencies installed into ${pythonExecutable}.`);
   } catch (error) {
     const message = error instanceof DependencyError ? error.message : String(error);
     log.error(message);
@@ -111,37 +113,40 @@ async function startWatching(watcher: ChangeWatcher, log: vscode.LogOutputChanne
 }
 
 export function activate(context: vscode.ExtensionContext): void {
-  const log = vscode.window.createOutputChannel('Fussy Review', { log: true });
+  const outputChannel = vscode.window.createOutputChannel('Fussy Review', { log: true });
   const store = new FindingsStore();
-  const watcher = new ChangeWatcher(log);
-  const tree = new FindingsTreeProvider(store, watcher);
+  const watcher = new ChangeWatcher(outputChannel);
+  const findingsTreeProvider = new FindingsTreeProvider(store, watcher);
   const statusBar = new ReviewStatusBar(store, watcher);
   const progress = new AgentProgressStore();
-  const agentsView = new AgentsViewProvider(progress, log);
+  const agentsView = new AgentsViewProvider(progress, outputChannel);
   const fixPromptView = new FixPromptViewProvider(store);
   const session = new ReviewSession(
     context,
     { store, statusBar, watcher, progress, agentsView, fixPromptView },
-    log,
+    outputChannel,
   );
 
-  const view = vscode.window.createTreeView('fussyReview.findings', { treeDataProvider: tree, showCollapseAll: true });
+  const findingsTreeView = vscode.window.createTreeView('fussyReview.findings', {
+    treeDataProvider: findingsTreeProvider,
+    showCollapseAll: true,
+  });
 
-  const syncContext = () => {
+  const syncFindingsAndChangesContext = () => {
     void vscode.commands.executeCommand('setContext', 'fussyReview.hasFindings', store.total > 0);
     void vscode.commands.executeCommand('setContext', 'fussyReview.hasChanges', watcher.changedFiles.length > 0);
   };
 
-  const command = (name: string, handler: (...args: never[]) => unknown) =>
+  const registerCommand = (name: string, handler: (...args: never[]) => unknown) =>
     vscode.commands.registerCommand(name, handler);
 
   context.subscriptions.push(
-    log,
+    outputChannel,
     store,
     watcher,
-    tree,
+    findingsTreeProvider,
     statusBar,
-    view,
+    findingsTreeView,
     progress,
     agentsView,
     fixPromptView,
@@ -153,27 +158,27 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.window.registerWebviewViewProvider(FixPromptViewProvider.viewType, fixPromptView, {
       webviewOptions: { retainContextWhenHidden: true },
     }),
-    store.onFindingsChanged(syncContext),
-    watcher.onFilesChanged(syncContext),
-    command('fussyReview.openSettings', () => SettingsPanel.show(context, log)),
-    command('fussyReview.review', () => session.review()),
-    command('fussyReview.reviewCurrentFile', () => reviewCurrentFile(session, watcher)),
-    command('fussyReview.refresh', () => watcher.refresh()),
-    command('fussyReview.cancel', () => session.cancel()),
-    command('fussyReview.clearFindings', () => store.clear()),
-    command('fussyReview.copyFixPrompt', () => copyFixPrompt(store)),
-    command('fussyReview.setApiKey', () => setApiKey(context)),
-    command('fussyReview.clearApiKey', () => forgetApiKey(context)),
-    command('fussyReview.installDependencies', () => installDependenciesCommand(context, log)),
-    command('fussyReview.showLog', () => log.show()),
+    store.onFindingsChanged(syncFindingsAndChangesContext),
+    watcher.onFilesChanged(syncFindingsAndChangesContext),
+    registerCommand('fussyReview.openSettings', () => SettingsPanel.show(context, outputChannel)),
+    registerCommand('fussyReview.review', () => session.review()),
+    registerCommand('fussyReview.reviewCurrentFile', () => reviewCurrentFile(session, watcher)),
+    registerCommand('fussyReview.refresh', () => watcher.refresh()),
+    registerCommand('fussyReview.cancel', () => session.cancel()),
+    registerCommand('fussyReview.clearFindings', () => store.clear()),
+    registerCommand('fussyReview.copyFixPrompt', () => copyFixPrompt(store)),
+    registerCommand('fussyReview.setApiKey', () => setApiKey(context)),
+    registerCommand('fussyReview.clearApiKey', () => forgetApiKey(context)),
+    registerCommand('fussyReview.installDependencies', () => installDependenciesCommand(context, outputChannel)),
+    registerCommand('fussyReview.showLog', () => outputChannel.show()),
     // Not contributed to the palette: this is what the status bar item clicks through to.
-    command('fussyReview.showFindings', () => vscode.commands.executeCommand('fussyReview.findings.focus')),
+    registerCommand('fussyReview.showFindings', () => vscode.commands.executeCommand('fussyReview.findings.focus')),
     // A folder added or removed can change which repository is the one worth watching.
-    vscode.workspace.onDidChangeWorkspaceFolders(() => void startWatching(watcher, log)),
+    vscode.workspace.onDidChangeWorkspaceFolders(() => void startWatching(watcher, outputChannel)),
   );
 
   statusBar.activate();
-  void startWatching(watcher, log).then(syncContext);
+  void startWatching(watcher, outputChannel).then(syncFindingsAndChangesContext);
 }
 
 export function deactivate(): void {

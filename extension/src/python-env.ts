@@ -22,7 +22,31 @@ const PROVIDER_IMPORTS: Record<Provider, string[]> = {
   nvidia: ['openai'],
 };
 
+/** Per-provider module list, membership set, and probe script — built once at module load
+ * rather than on every `missingImports` call, since none of it depends on anything but the
+ * two constants above. */
+const _MODULES_BY_PROVIDER = Object.fromEntries(
+  (Object.keys(PROVIDER_IMPORTS) as Provider[]).map((provider) => [
+    provider,
+    [...CORE_IMPORTS, ...PROVIDER_IMPORTS[provider]],
+  ]),
+) as Record<Provider, string[]>;
+const _MODULE_SET_BY_PROVIDER = Object.fromEntries(
+  (Object.keys(_MODULES_BY_PROVIDER) as Provider[]).map((provider) => [provider, new Set(_MODULES_BY_PROVIDER[provider])]),
+) as Record<Provider, Set<string>>;
+const _PROBE_BY_PROVIDER = Object.fromEntries(
+  (Object.keys(_MODULES_BY_PROVIDER) as Provider[]).map((provider) => [
+    provider,
+    _MODULES_BY_PROVIDER[provider]
+      .map((name) => `try:\n import ${name}\nexcept ImportError:\n print(${JSON.stringify(name)})`)
+      .join('\n'),
+  ]),
+) as Record<Provider, string>;
+
 const VENV_DIR_NAME = 'engine-venv';
+
+/** Button label for the "missing packages" prompt — also compared against the user's choice. */
+const INSTALL_BUTTON_LABEL = 'Install now';
 
 /** Default bound on a subprocess call: generous for quick interpreter/import checks. */
 const DEFAULT_RUN_TIMEOUT_MS = 30_000;
@@ -94,7 +118,9 @@ function run(
  * repository's own `.github` tree when running the extension straight from a checkout.
  *
  * `config.py` reads its prompts from `<parent>/prompts`, so both layouts keep `scripts/`
- * and `prompts/` as siblings.
+ * and `prompts/` as siblings. Checked in this order, packaged layout first: a packaged
+ * install never has the repo's `.github` tree alongside it, so the first match is always
+ * the right one in practice.
  */
 function locateEngine(extensionPath: string): { scriptsDir: string; requirements: string } {
   const candidates = [
@@ -129,9 +155,8 @@ async function isUsableInterpreter(executable: string, log: vscode.LogOutputChan
 }
 
 async function missingImports(executable: string, provider: Provider, log: vscode.LogOutputChannel): Promise<string[]> {
-  const modules = [...CORE_IMPORTS, ...PROVIDER_IMPORTS[provider]];
-  const moduleSet = new Set(modules);
-  const probe = modules.map((name) => `try:\n import ${name}\nexcept ImportError:\n print(${JSON.stringify(name)})`).join('\n');
+  const moduleSet = _MODULE_SET_BY_PROVIDER[provider];
+  const probe = _PROBE_BY_PROVIDER[provider];
 
   // Written to a temp file rather than passed via `-c`: the probe grows with the number of
   // modules checked, and a long enough command-line argument risks hitting OS length limits.
@@ -161,11 +186,12 @@ export async function resolvePythonEnv(
   log: vscode.LogOutputChannel,
   engine: { scriptsDir: string; requirements: string } = locateEngine(context.extensionPath),
 ): Promise<PythonEnv> {
-  const managed = venvPython(path.join(context.globalStorageUri.fsPath, VENV_DIR_NAME));
-  const candidates = configuredPath ? [configuredPath] : [managed, ...interpreterCandidates('')];
+  const managedVenvPython = venvPython(path.join(context.globalStorageUri.fsPath, VENV_DIR_NAME));
+  const hasConfiguredPath = Boolean(configuredPath);
+  const candidates = hasConfiguredPath ? [configuredPath] : [managedVenvPython, ...interpreterCandidates('')];
 
   for (const candidate of candidates) {
-    if (candidate === managed && !fs.existsSync(managed)) {
+    if (candidate === managedVenvPython && !fs.existsSync(managedVenvPython)) {
       continue;
     }
     if (await isUsableInterpreter(candidate, log)) {
@@ -192,30 +218,30 @@ export async function installDependencies(
 ): Promise<string> {
   const engine = locateEngine(context.extensionPath);
   const venvRoot = path.join(context.globalStorageUri.fsPath, VENV_DIR_NAME);
-  const target = venvPython(venvRoot);
+  const venvPythonPath = venvPython(venvRoot);
 
-  if (!fs.existsSync(target)) {
-    const seed = await resolvePythonEnv(context, configuredPath, log, engine);
+  if (!fs.existsSync(venvPythonPath)) {
+    const bootstrapInterpreter = await resolvePythonEnv(context, configuredPath, log, engine);
     log.info(`Creating virtual environment at ${venvRoot}`);
     await fs.promises.mkdir(context.globalStorageUri.fsPath, { recursive: true });
-    const created = await run(seed.executable, ['-m', 'venv', venvRoot], log, INSTALL_RUN_TIMEOUT_MS);
-    if (created.code !== 0) {
-      throw new DependencyError(`Could not create a virtual environment: ${created.output}`);
+    const venvResult = await run(bootstrapInterpreter.executable, ['-m', 'venv', venvRoot], log, INSTALL_RUN_TIMEOUT_MS);
+    if (venvResult.code !== 0) {
+      throw new DependencyError(`Could not create a virtual environment: ${venvResult.output}`);
     }
   }
 
   log.info(`Installing ${path.basename(engine.requirements)} into ${venvRoot}`);
-  const installed = await run(
-    target,
+  const installResult = await run(
+    venvPythonPath,
     ['-m', 'pip', 'install', '--disable-pip-version-check', '-r', engine.requirements],
     log,
     INSTALL_RUN_TIMEOUT_MS,
   );
-  log.debug(installed.output);
-  if (installed.code !== 0) {
-    throw new DependencyError(`pip install failed: ${installed.output.split('\n').slice(-5).join(' ')}`);
+  log.debug(installResult.output);
+  if (installResult.code !== 0) {
+    throw new DependencyError(`pip install failed: ${installResult.output.split('\n').slice(-5).join(' ')}`);
   }
-  return target;
+  return venvPythonPath;
 }
 
 /**
@@ -236,19 +262,18 @@ export async function ensureDependencies(
   }
 
   log.warn(`Missing Python packages: ${missing.join(', ')}`);
-  const install = 'Install now';
   const choice = await vscode.window.showWarningMessage(
     `Fussy Review needs ${missing.length} Python package(s) it cannot import: ${missing.join(', ')}.`,
-    install,
+    INSTALL_BUTTON_LABEL,
     'Cancel',
   );
-  if (choice !== install) {
+  if (choice !== INSTALL_BUTTON_LABEL) {
     return undefined;
   }
 
-  const executable = await vscode.window.withProgress(
+  const managedInterpreter = await vscode.window.withProgress(
     { location: vscode.ProgressLocation.Notification, title: 'Fussy Review: installing Python dependencies…' },
     () => installDependencies(context, configuredPath, log),
   );
-  return { ...env, executable };
+  return { ...env, executable: managedInterpreter };
 }

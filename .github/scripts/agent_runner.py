@@ -6,7 +6,6 @@ budget, already posted — and each one is counted into the `AgentReport` so a s
 be explained rather than showing an unexplained zero.
 """
 
-import logging
 from dataclasses import dataclass
 from functools import lru_cache
 
@@ -22,8 +21,6 @@ from diff_processing.diff_parser import DiffFile, Finding, map_comments_to_lines
 from reporting.progress import AgentReport, ReviewReporter
 from services.ai_service import generate_review, is_transient_error
 from services.providers import ModelProvider
-
-_log = logging.getLogger(__name__)
 
 
 @dataclass

@@ -29,6 +29,8 @@ _NVIDIA_MODELS = [
 _PROVIDER_MODELS = {"gemini": _GEMINI_MODELS, "nvidia": _NVIDIA_MODELS}
 
 # Assumed budget for a model neither the catalog nor MODEL_LADDER_CONFIG gives an RPM for.
+# 10 is a conservative floor picked to sit under every free-tier limit above (5-25 rpm) — revisit
+# it if a provider's free tier drops below that.
 DEFAULT_RPM = 10
 
 

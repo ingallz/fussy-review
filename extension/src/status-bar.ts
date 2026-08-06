@@ -37,8 +37,14 @@ export class ReviewStatusBar implements vscode.Disposable {
 
   private renderRunning(): void {
     const inFlight = [...this.activeAgents];
-    const waitingOn =
-      inFlight.length === 0 ? 'starting…' : inFlight.length === 1 ? inFlight[0] : `${inFlight.length} agents`;
+    let waitingOn: string;
+    if (inFlight.length === 0) {
+      waitingOn = 'starting…';
+    } else if (inFlight.length === 1) {
+      waitingOn = inFlight[0];
+    } else {
+      waitingOn = `${inFlight.length} agents`;
+    }
     const tallies = this.tallies();
     this.item.text = `$(sync~spin) Review: ${waitingOn}${tallies ? ` · ${tallies}` : ''}`;
     const summary = this.store.summary;
@@ -65,7 +71,7 @@ export class ReviewStatusBar implements vscode.Disposable {
       this.item.tooltip = 'Nothing to review yet.';
     }
 
-    if (summary?.failures || summary?.quotaExhausted) {
+    if (summary && (summary.failures || summary.quotaExhausted)) {
       this.item.tooltip += `\n${summary.failures} agent failure(s), ${summary.quotaExhausted} skipped on exhausted retries.`;
     }
   }

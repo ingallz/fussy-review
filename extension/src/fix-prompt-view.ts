@@ -6,13 +6,14 @@
  * complete work list to an agent in a single paste.
  */
 
+import { randomBytes } from 'crypto';
 import * as vscode from 'vscode';
 
 import type { FindingsStore } from './findings-store';
 import { renderFixPromptHtml } from './fix-prompt-view-html';
 
 function nonce(): string {
-  return Array.from({ length: 32 }, () => Math.floor(Math.random() * 36).toString(36)).join('');
+  return randomBytes(32).toString('base64');
 }
 
 export class FixPromptViewProvider implements vscode.WebviewViewProvider, vscode.Disposable {

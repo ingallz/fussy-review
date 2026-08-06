@@ -7,7 +7,7 @@ against it. Where that diff came from and where the findings go is the caller's 
 """
 
 import logging
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from dataclasses import dataclass, field
 
 from agent_runner import ReviewContext, run_agent
@@ -32,6 +32,24 @@ class RunResult:
     quota_exhausted: int = 0
 
 
+def _build_context(
+    chunk_idx: int, chunk: str, num_chunks: int, comment_index: ExistingComments,
+    provider: ModelProvider, reporter: ReviewReporter,
+) -> ReviewContext:
+    diff_files = parse_diff(chunk)
+    reference = build_reference_context(diff_files)
+    reporter.chunk_started(chunk_idx, num_chunks, len(chunk), len(diff_files), len(reference))
+    return ReviewContext(
+        chunk_idx=chunk_idx,
+        num_chunks=num_chunks,
+        diff_files=diff_files,
+        user_msg=f"{reference}## DIFF TO REVIEW\n\n```diff\n{chunk}\n```",
+        comment_index=comment_index,
+        provider=provider,
+        reporter=reporter,
+    )
+
+
 def _prepare_contexts(
     chunks: list[str], comment_index: ExistingComments,
     provider: ModelProvider, reporter: ReviewReporter,
@@ -39,29 +57,28 @@ def _prepare_contexts(
     """Parse every chunk and read its reference context, before any model call goes out.
 
     Done up front rather than per task because the five agents reviewing a chunk share one
-    context: building it lazily would repeat the tree-sitter parse once per agent.
+    context: building it lazily would repeat the tree-sitter parse once per agent. Chunks don't
+    depend on each other, so they parse in a small pool instead of one at a time; `executor.map`
+    keeps the returned list in chunk order regardless of which one finishes first.
     """
-    contexts = []
-    for chunk_idx, chunk in enumerate(chunks, 1):
-        diff_files = parse_diff(chunk)
-        reference = build_reference_context(diff_files)
-        reporter.chunk_started(chunk_idx, len(chunks), len(chunk), len(diff_files), len(reference))
-        contexts.append(ReviewContext(
-            chunk_idx=chunk_idx,
-            num_chunks=len(chunks),
-            diff_files=diff_files,
-            user_msg=f"{reference}## DIFF TO REVIEW\n\n```diff\n{chunk}\n```",
-            comment_index=comment_index,
-            provider=provider,
-            reporter=reporter,
+    if not chunks:
+        return []
+    num_chunks = len(chunks)
+    with ThreadPoolExecutor(max_workers=min(num_chunks, MAX_CONCURRENT_AGENTS)) as executor:
+        return list(executor.map(
+            lambda item: _build_context(item[0], item[1], num_chunks, comment_index, provider, reporter),
+            enumerate(chunks, 1),
         ))
-    return contexts
 
 
 def _collect(futures, reporter: ReviewReporter) -> RunResult:
-    """Drain the submitted agent runs into one result, keeping a failure from losing the rest."""
+    """Drain the submitted agent runs into one result, keeping a failure from losing the rest.
+
+    Collected in completion order rather than submission order, so a future still waiting on
+    its model call doesn't hold up extracting results already sitting in finished ones.
+    """
     result = RunResult()
-    for future in futures:
+    for future in as_completed(futures):
         try:
             outcome = future.result()
         except Exception as exc:
