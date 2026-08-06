@@ -5,7 +5,7 @@
  * Its stderr is human-readable logging, which goes straight to the output channel.
  */
 
-import { ChildProcess, spawn } from 'child_process';
+import { ChildProcess, ChildProcessWithoutNullStreams, spawn } from 'child_process';
 import * as fs from 'fs';
 import * as os from 'os';
 import * as path from 'path';
@@ -31,6 +31,11 @@ const CHILD_TIMEOUT_SAFETY_MULTIPLIER = 1.5;
 const CHILD_TIMEOUT_FLOOR_MS = 10 * 60_000;
 // Grace period between SIGTERM and SIGKILL when a timed-out engine doesn't exit on its own.
 const SIGKILL_GRACE_MS = 5_000;
+
+// Forces UTF-8 I/O on the Python interpreter regardless of the host locale, so the engine's
+// NDJSON stream decodes consistently across OSes (notably Windows, where the default code page
+// otherwise mangles non-ASCII finding text).
+const PYTHON_UTF8_FLAG = ['-X', 'utf8'];
 
 // Consecutive start/exit failures before `run()` short-circuits instead of spawning again.
 const FAILURE_THRESHOLD = 3;
@@ -203,14 +208,32 @@ export class ReviewRunner {
     }
 
     const pathsFile = await preparePathsFile(request.paths);
-    const args = ['-X', 'utf8', path.join(env.scriptsDir, 'local_review.py'), ...buildArgs(request, pathsFile)];
+    const args = [...PYTHON_UTF8_FLAG, path.join(env.scriptsDir, 'local_review.py'), ...buildArgs(request, pathsFile)];
     this.log.info(`Reviewing unstaged changes in ${request.repoRoot}`);
     this.log.debug(`$ ${env.executable} ${args.join(' ')}`);
 
-    const child = spawn(env.executable, args, {
-      cwd: request.repoRoot,
-      env: buildEnv(request.settings, request.apiKey, env.scriptsDir),
-    });
+    let child: ChildProcessWithoutNullStreams;
+    try {
+      child = spawn(env.executable, args, {
+        cwd: request.repoRoot,
+        env: buildEnv(request.settings, request.apiKey, env.scriptsDir),
+      });
+    } catch (error) {
+      // spawn() can throw synchronously (e.g. ENOENT on some platforms) instead of returning a
+      // ChildProcess whose 'error' event we could listen for below. Reuse that same failure path
+      // — log, emit `run_failed`, record the outcome — rather than letting this escape uncaught.
+      const message = error instanceof Error ? error.message : String(error);
+      this.log.error(`Could not start ${env.executable}: ${message}`);
+      onEvent({ event: 'run_failed', error: `Could not start ${env.executable}: ${message}` });
+      this.recordOutcome(false);
+      this.lastRunFinishedAt = Date.now();
+      if (pathsFile) {
+        fs.promises.unlink(pathsFile).catch(() => {
+          // Best-effort cleanup; a leftover temp file is harmless.
+        });
+      }
+      return { completed: true, exitCode: -1 };
+    }
     this.child = child;
 
     let cancelledByUser = false;
@@ -266,7 +289,10 @@ export class ReviewRunner {
         child.on('close', (code) => {
           // Logged unconditionally, independent of whether a `run_failed` event was also
           // emitted, so a crash that somehow bypasses the event handler still leaves a trace.
-          if (code) {
+          // `code` is `null` when the process was killed by a signal rather than exiting
+          // normally, which is falsy but not the same as a clean `0` exit.
+          const exitedWithError = code !== null && code !== 0;
+          if (exitedWithError) {
             this.log.warn(`Review engine exited with code ${code}.`);
           }
           if (timedOut && !sawResult) {

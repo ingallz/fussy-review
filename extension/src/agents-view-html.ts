@@ -2,12 +2,15 @@
  * Markup for the Agents view in the sidebar.
  *
  * Static, like the settings box: rows are built client-side from state pushed over
- * `postMessage`, so nothing is interpolated into the document and there is nothing to escape.
+ * `postMessage`, so nothing is interpolated into the document and there is nothing to escape —
+ * with one deliberate exception: the phase-to-glyph map, injected as a `renderAgentsHtml`
+ * parameter (see `phaseGlyphs` below) so callers/tests can supply their own instead of this
+ * module reaching into `agent-progress.ts` on its own.
  * The elapsed-time ticker runs in the page rather than being pushed from the extension — a
  * once-per-second `postMessage` for a cosmetic counter is not worth the traffic.
  */
 
-import { AGENT_PHASE_GLYPHS } from './agent-progress';
+import { AGENT_PHASE_GLYPHS, type AgentPhase } from './agent-progress';
 
 const STYLES = `
   :root { color-scheme: light dark; }
@@ -62,13 +65,18 @@ const STYLES = `
  *
  * Rows are rebuilt with `textContent`, never `innerHTML`, so a provider error message quoted into
  * `state.error` is inserted as text and cannot introduce markup.
+ *
+ * Takes the phase-glyph JSON as a parameter (built by `renderAgentsHtml` from its `phaseGlyphs`
+ * argument) instead of importing `AGENT_PHASE_GLYPHS` and baking it in directly, so the mapping
+ * isn't hardcoded into this module and can be swapped out by a caller or a test.
  */
-const SCRIPT = `
+function buildScript(glyphsJson: string): string {
+  return `
   const vscode = acquireVsCodeApi();
-  // Serialized from the canonical Record<AgentPhase, string> in agent-progress.ts, so TS
-  // exhaustiveness-checks the phase-to-glyph mapping there instead of duplicating it by hand
-  // inside this plain-JS webview string.
-  const GLYPHS = ${JSON.stringify(AGENT_PHASE_GLYPHS).replace(/`/g, '\\`').replace(/\$/g, '\\$')};
+  // Serialized from the canonical Record<AgentPhase, string> in agent-progress.ts (passed in by
+  // the caller), so TS exhaustiveness-checks the phase-to-glyph mapping there instead of
+  // duplicating it by hand inside this plain-JS webview string.
+  const GLYPHS = ${glyphsJson};
   let agents = [];
   let running = false;
   let rpm = 0;
@@ -90,13 +98,18 @@ const SCRIPT = `
   // Pure: takes "now" as a parameter instead of reading the clock itself, so the string-building
   // logic is testable in principle even though \`meta\` below is the one that actually runs live.
   function formatMeta(agent, now) {
+    if (!agent) return '';
     if (agent.phase === 'off') return 'off';
     if (agent.phase === 'throttled') {
-      const left = agent.throttledUntil ? Math.max(0, agent.throttledUntil - now) : 0;
+      // \`?? 0\` rather than a truthy check: a non-number (missing/null) throttledUntil must not
+      // reach the subtraction below, or \`formatSeconds\` renders 'NaNs'.
+      const throttledUntil = agent.throttledUntil ?? 0;
+      const left = throttledUntil ? Math.max(0, throttledUntil - now) : 0;
       return 'rate limit \\u00b7 ' + formatSeconds(left) + ' left';
     }
     if (agent.phase === 'running') {
-      return 'waiting on model' + (agent.startedAt ? ' \\u00b7 ' + formatSeconds(now - agent.startedAt) : '');
+      const startedAt = agent.startedAt ?? null;
+      return 'waiting on model' + (startedAt ? ' \\u00b7 ' + formatSeconds(now - startedAt) : '');
     }
     // Says *why* it is idle: it finished a part and is waiting for a free slot, not stalled.
     if (agent.phase === 'queued') {
@@ -104,7 +117,10 @@ const SCRIPT = `
     }
     if (agent.phase === 'failed') return 'failed';
     if (agent.phase === 'exhausted') return 'retries out';
-    if (agent.phase === 'done') return formatFindings(agent) + (agent.elapsedMs ? ' \\u00b7 ' + formatSeconds(agent.elapsedMs) : '');
+    if (agent.phase === 'done') {
+      const elapsedMs = agent.elapsedMs ?? null;
+      return formatFindings(agent) + (elapsedMs ? ' \\u00b7 ' + formatSeconds(elapsedMs) : '');
+    }
     return '';
   }
 
@@ -208,7 +224,9 @@ const SCRIPT = `
   window.addEventListener('message', (event) => {
     const m = event.data;
     if (m.type !== 'state') return;
-    agents = m.agents;
+    // Drop null/undefined entries once, here, rather than guarding every access site below: a
+    // malformed snapshot from the extension host must not crash the whole render.
+    agents = (m.agents || []).filter((a) => a != null);
     running = m.running;
     rpm = m.rpm || 0;
     primaryModel = m.primaryModel || '';
@@ -235,8 +253,18 @@ const SCRIPT = `
 
   vscode.postMessage({ type: 'ready' });
 `;
+}
 
-export function renderAgentsHtml(nonce: string, maxConcurrency: number): string {
+/**
+ * `phaseGlyphs` defaults to the canonical map in `agent-progress.ts` so existing callers are
+ * unaffected, but accepting it as a parameter (rather than this module importing and inlining it
+ * directly) means a caller — or a test — can supply its own without editing this file.
+ */
+export function renderAgentsHtml(
+  nonce: string,
+  maxConcurrency: number,
+  phaseGlyphs: Record<AgentPhase, string> = AGENT_PHASE_GLYPHS,
+): string {
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -258,7 +286,7 @@ export function renderAgentsHtml(nonce: string, maxConcurrency: number): string 
     <input type="range" id="concurrency" min="1" max="${maxConcurrency}" step="1" />
     <p class="blurb" id="pace"></p>
   </div>
-  <script nonce="${nonce}">${SCRIPT}</script>
+  <script nonce="${nonce}">${buildScript(JSON.stringify(phaseGlyphs))}</script>
 </body>
 </html>`;
 }

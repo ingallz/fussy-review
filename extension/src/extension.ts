@@ -24,8 +24,8 @@ import { readSettings } from './settings';
 import { ReviewStatusBar } from './status-bar';
 
 /** The provider currently selected in settings, with its display label looked up alongside it. */
-function resolveCurrentProvider(): { provider: Provider; label: string } {
-  const { provider: providerId } = readSettings();
+function getCurrentProvider(): { provider: Provider; label: string } {
+  const providerId = readSettings().provider;
   if (!PROVIDER_KEYS[providerId]) {
     throw new Error(`Invalid or missing provider in settings: ${providerId}`);
   }
@@ -62,29 +62,29 @@ async function reviewCurrentFile(session: ReviewSession, watcher: ChangeWatcher)
 }
 
 async function setApiKey(context: vscode.ExtensionContext): Promise<void> {
-  const { provider: providerId, label: providerLabel } = resolveCurrentProvider();
-  if (await promptForApiKey(context, providerId)) {
+  const { provider, label } = getCurrentProvider();
+  if (await promptForApiKey(context, provider)) {
     void vscode.window.showInformationMessage(
-      `Fussy Review: ${providerLabel} API key saved to this editor's secret storage.`,
+      `Fussy Review: ${label} API key saved to this editor's secret storage.`,
     );
   }
 }
 
 async function forgetApiKey(context: vscode.ExtensionContext): Promise<void> {
-  const { provider: providerId, label: providerLabel } = resolveCurrentProvider();
-  await clearApiKey(context, providerId);
-  void vscode.window.showInformationMessage(`Fussy Review: stored ${providerLabel} key removed.`);
+  const { provider, label } = getCurrentProvider();
+  await clearApiKey(context, provider);
+  void vscode.window.showInformationMessage(`Fussy Review: stored ${label} key removed.`);
 }
 
 async function installDependenciesCommand(
   context: vscode.ExtensionContext,
   log: vscode.LogOutputChannel,
 ): Promise<void> {
-  const { pythonPath: pythonExecutablePath } = readSettings();
+  const pythonPath = readSettings().pythonPath;
   try {
     const pythonExecutable = await vscode.window.withProgress(
       { location: vscode.ProgressLocation.Notification, title: 'Fussy Review: installing Python dependencies…' },
-      () => installDependencies(context, pythonExecutablePath, log),
+      () => installDependencies(context, pythonPath, log),
     );
     void vscode.window.showInformationMessage(`Fussy Review: dependencies installed into ${pythonExecutable}.`);
   } catch (error) {

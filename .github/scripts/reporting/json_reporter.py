@@ -8,9 +8,10 @@ stderr, which keeps this stream parseable no matter how noisy a provider gets.
 import json
 import sys
 import threading
+from typing import TextIO
 
 from diff_processing.diff_parser import Finding
-from reporting.progress import AgentReport
+from reporting.progress import AgentReport, NoOpReporter
 
 # Fields of a `Finding` an editor needs. `fingerprint` doubles as a stable id across runs,
 # so a client can tell a re-reported finding from a new one.
@@ -20,7 +21,7 @@ _FINDING_FIELDS = (
 )
 
 
-class JsonReporter:
+class JsonReporter(NoOpReporter):
     """Emits one JSON object per line, flushed immediately so progress arrives live.
 
     Agents run concurrently and all report through one instance, so every event is
@@ -28,16 +29,27 @@ class JsonReporter:
     produces interleaved, unparseable lines the moment two agents report at once.
     """
 
-    def __init__(self):
+    def __init__(self, stream: TextIO = sys.stdout):
+        self._stream = stream
         self._lock = threading.Lock()
 
     def _emit(self, event: str, **fields) -> None:
+        """Write one JSON line: `{"event": event, **fields}`.
+
+        `fields` is intentionally open — each public method below (`run_started`,
+        `chunk_started`, `agent_finished`, ...) defines its own event's shape by the keyword
+        arguments it passes here; this just serializes and writes whatever it's given.
+        """
         # `default=str` so an unexpected value degrades to text instead of killing the run
         # mid-stream, which would leave the client waiting on an event that never arrives.
         line = json.dumps({"event": event, **fields}, default=str) + "\n"
         with self._lock:
-            sys.stdout.write(line)
-            sys.stdout.flush()
+            self._stream.write(line)
+            self._stream.flush()
+
+    def _serialize_finding(self, finding: dict) -> dict:
+        """A finding reduced to the fields a client consumes, so internal keys stay internal."""
+        return {key: finding[key] for key in _FINDING_FIELDS if key in finding}
 
     def run_started(
         self, provider_label: str, model: str, diff_chars: int, num_chunks: int, num_agents: int, rpm: int
@@ -68,7 +80,7 @@ class JsonReporter:
         self._emit(
             "agent_finished", agent=report.display, reported=report.reported,
             unmatched=report.unmatched, filtered=report.filtered, kept=report.kept,
-            findings=[serialize_finding(f) for f in findings],
+            findings=[self._serialize_finding(f) for f in findings],
         )
 
     def agent_failed(self, display: str, error: str, quota_exhausted: bool) -> None:
@@ -85,8 +97,3 @@ class JsonReporter:
 
     def run_failed(self, message: str) -> None:
         self._emit("run_failed", error=message)
-
-
-def serialize_finding(finding: dict) -> dict:
-    """A finding reduced to the fields a client consumes, so internal keys stay internal."""
-    return {key: finding[key] for key in _FINDING_FIELDS if key in finding}

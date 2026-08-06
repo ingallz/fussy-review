@@ -155,7 +155,9 @@ def render_fix_prompt(findings: list[Finding], scope_label: str) -> str:
     """
     if not findings:
         return ""
-    return _build_header(_render_sections(sorted(findings, key=_rank)), len(findings), 0, scope_label)
+    return _build_header(
+        _render_sections(sorted(findings, key=_rank)), len(findings), omitted=0, scope_label=scope_label
+    )
 
 
 def build_fix_prompt(findings: list[Finding], scope_label: str) -> str:
@@ -167,9 +169,13 @@ def build_fix_prompt(findings: list[Finding], scope_label: str) -> str:
     # Measured against the worst case (every finding kept, omission note present) so the
     # reserved budget can only overestimate what the wrapper actually costs.
     worst_case_wrapper = _wrap_in_details(
-        _build_header("", len(findings), len(findings), scope_label), len(findings), findings,
+        _build_header("", total=len(findings), omitted=len(findings), scope_label=scope_label),
+        len(findings), findings,
     )
     budget = max(MAX_COMMENT_CHARS - len(worst_case_wrapper), 0)
     body, kept = _render_findings(findings, budget)
     omitted = len(findings) - len(kept)
-    return _wrap_in_details(_build_header(body, len(kept), omitted, scope_label), len(kept), kept)
+    return _wrap_in_details(
+        _build_header(body, total=len(kept), omitted=omitted, scope_label=scope_label),
+        total=len(kept), kept=kept,
+    )

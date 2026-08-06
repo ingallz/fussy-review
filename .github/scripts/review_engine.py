@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 
 from agent_runner import ReviewContext, run_agent
 from code_context.reference_context import build_reference_context
-from config import AGENTS, MAX_CONCURRENT_AGENTS, MAX_DIFF_CHARS, RPM_LIMITS
+from config import AGENTS, MAX_CONCURRENT_AGENTS, MAX_CONTEXT_PREP_WORKERS, MAX_DIFF_CHARS, RPM_LIMITS
 from diff_processing.comment_filters import ExistingComments
 from diff_processing.diff_parser import Finding, parse_diff, split_diff_into_chunks
 from reporting.progress import ReviewReporter
@@ -64,7 +64,7 @@ def _prepare_contexts(
     if not chunks:
         return []
     num_chunks = len(chunks)
-    with ThreadPoolExecutor(max_workers=min(num_chunks, MAX_CONCURRENT_AGENTS)) as executor:
+    with ThreadPoolExecutor(max_workers=min(num_chunks, MAX_CONTEXT_PREP_WORKERS)) as executor:
         return list(executor.map(
             lambda item: _build_context(item[0], item[1], num_chunks, comment_index, provider, reporter),
             enumerate(chunks, 1),

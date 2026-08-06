@@ -9,7 +9,7 @@ import logging
 import os
 import subprocess
 
-_log = logging.getLogger(__name__)
+logger = logging.getLogger(__name__)
 
 # Same three lines of surrounding context GitHub renders, so the reference-context
 # machinery sees the diffs it was tuned against.
@@ -98,13 +98,13 @@ def _diff_untracked(repo_root: str, paths: tuple[str, ...]) -> str:
     blocks = []
     candidates = [path for path in _untracked_files(repo_root) if not paths or _is_within_paths(path, paths)]
     if len(candidates) > _MAX_UNTRACKED_FILES:
-        _log.info(f"Skipping {len(candidates) - _MAX_UNTRACKED_FILES:,} untracked file(s) past the {_MAX_UNTRACKED_FILES:,}-file limit.")
+        logger.info(f"Skipping {len(candidates) - _MAX_UNTRACKED_FILES:,} untracked file(s) past the {_MAX_UNTRACKED_FILES:,}-file limit.")
         candidates = candidates[:_MAX_UNTRACKED_FILES]
     for path in candidates:
         absolute = os.path.join(repo_root, path)
         try:
             if os.path.getsize(absolute) > _MAX_UNTRACKED_BYTES:
-                _log.info(f"Skipping untracked file over {_MAX_UNTRACKED_BYTES:,} bytes: {path}")
+                logger.info(f"Skipping untracked file over {_MAX_UNTRACKED_BYTES:,} bytes: {path}")
                 continue
         except OSError:
             continue  # vanished or unreadable between listing and stat; nothing to review

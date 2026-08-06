@@ -69,6 +69,11 @@ function venvPython(root: string): string {
     : path.join(root, 'bin', 'python');
 }
 
+/** Where the managed virtual environment lives for a given extension context. */
+function managedVenvRoot(context: vscode.ExtensionContext): string {
+  return path.join(context.globalStorageUri.fsPath, VENV_DIR_NAME);
+}
+
 function run(
   executable: string,
   args: string[],
@@ -139,13 +144,17 @@ function locateEngine(extensionPath: string): { scriptsDir: string; requirements
 }
 
 /** Interpreters worth trying, best first: the explicit setting, then the Python extension's. */
-function interpreterCandidates(configured: string): string[] {
-  const fromPythonExtension = vscode.workspace
-    .getConfiguration('python')
-    .get<string>('defaultInterpreterPath', '')
-    .trim();
+function interpreterCandidates(configured: string, fromPythonExtension: string): string[] {
   const fallbacks = process.platform === 'win32' ? ['py', 'python'] : ['python3', 'python'];
   return [configured, fromPythonExtension, ...fallbacks].filter(Boolean);
+}
+
+/**
+ * Candidate-ordering policy for `resolvePythonEnv`: an explicitly configured path wins
+ * outright; otherwise the managed venv is preferred over ad hoc system interpreters.
+ */
+function candidateInterpreters(configuredPath: string, managedVenvPython: string, fromPythonExtension: string): string[] {
+  return configuredPath ? [configuredPath] : [managedVenvPython, ...interpreterCandidates('', fromPythonExtension)];
 }
 
 async function isUsableInterpreter(executable: string, log: vscode.LogOutputChannel): Promise<boolean> {
@@ -166,11 +175,12 @@ async function missingImports(executable: string, provider: Provider, log: vscod
     await fs.promises.writeFile(probeFile, probe, 'utf8');
     const { code, output } = await run(executable, [probeFile], log);
     if (code !== 0) {
+      log.debug(`Probe script failed with full output: ${output}`);
       throw new DependencyError(`Could not check for missing Python packages: ${output.slice(-500)}`);
     }
     return output.split('\n').map((line) => line.trim()).filter((line) => moduleSet.has(line));
   } finally {
-    await fs.promises.rm(probeDir, { recursive: true, force: true }).catch(() => {});
+    await fs.promises.rm(probeDir, { recursive: true, force: true }).catch((err) => log.debug(`Failed to clean up probe dir: ${err.message}`));
   }
 }
 
@@ -186,9 +196,12 @@ export async function resolvePythonEnv(
   log: vscode.LogOutputChannel,
   engine: { scriptsDir: string; requirements: string } = locateEngine(context.extensionPath),
 ): Promise<PythonEnv> {
-  const managedVenvPython = venvPython(path.join(context.globalStorageUri.fsPath, VENV_DIR_NAME));
-  const hasConfiguredPath = Boolean(configuredPath);
-  const candidates = hasConfiguredPath ? [configuredPath] : [managedVenvPython, ...interpreterCandidates('')];
+  const managedVenvPython = venvPython(managedVenvRoot(context));
+  const fromPythonExtension = vscode.workspace
+    .getConfiguration('python')
+    .get<string>('defaultInterpreterPath', '')
+    .trim();
+  const candidates = candidateInterpreters(configuredPath, managedVenvPython, fromPythonExtension);
 
   for (const candidate of candidates) {
     if (candidate === managedVenvPython && !fs.existsSync(managedVenvPython)) {
@@ -210,21 +223,26 @@ export async function resolvePythonEnv(
  *
  * Returns the interpreter to use afterwards. Installing into a virtual environment rather
  * than the resolved interpreter keeps a system or project Python untouched.
+ *
+ * `bootstrapExecutable` lets a caller that already resolved an interpreter (e.g. via
+ * `resolvePythonEnv`) hand it over directly, skipping the redundant re-resolution; when
+ * omitted, one is resolved internally as before.
  */
 export async function installDependencies(
   context: vscode.ExtensionContext,
   configuredPath: string,
   log: vscode.LogOutputChannel,
+  bootstrapExecutable?: string,
 ): Promise<string> {
   const engine = locateEngine(context.extensionPath);
-  const venvRoot = path.join(context.globalStorageUri.fsPath, VENV_DIR_NAME);
+  const venvRoot = managedVenvRoot(context);
   const venvPythonPath = venvPython(venvRoot);
 
   if (!fs.existsSync(venvPythonPath)) {
-    const bootstrapInterpreter = await resolvePythonEnv(context, configuredPath, log, engine);
+    const executable = bootstrapExecutable ?? (await resolvePythonEnv(context, configuredPath, log, engine)).executable;
     log.info(`Creating virtual environment at ${venvRoot}`);
     await fs.promises.mkdir(context.globalStorageUri.fsPath, { recursive: true });
-    const venvResult = await run(bootstrapInterpreter.executable, ['-m', 'venv', venvRoot], log, INSTALL_RUN_TIMEOUT_MS);
+    const venvResult = await run(executable, ['-m', 'venv', venvRoot], log, INSTALL_RUN_TIMEOUT_MS);
     if (venvResult.code !== 0) {
       throw new DependencyError(`Could not create a virtual environment: ${venvResult.output}`);
     }

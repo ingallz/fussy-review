@@ -9,7 +9,13 @@
 
 import { DEFAULT_MODEL_RPM, MODEL_CATALOG, PROVIDER_KEYS, REVIEW_AGENTS, SEVERITY_CHOICES } from './catalog';
 
-/** Escapes a value for safe interpolation inside an HTML attribute or text node. */
+/**
+ * Escapes a value for safe interpolation inside an HTML attribute or text node.
+ *
+ * The embedded browser script below (`SCRIPT`) has its own `escapeHtml` with the same five
+ * replacements in the same order — it can't call this function directly since it runs in the
+ * webview, not the extension host, so keep the two escaping rules byte-for-byte identical by hand.
+ */
 function escapeAttr(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -189,6 +195,10 @@ const SCRIPT = `
   const vscode = acquireVsCodeApi();
   const $ = (sel) => document.querySelector(sel);
   const checked = (name) => document.querySelector(\`input[name="\${name}"]:checked\`)?.value;
+  // Same five replacements, same order, as the extension host's escapeAttr in this file — that
+  // function runs in Node, this one in the webview, so they can't share code, only the rule set.
+  // Kept null-safe (unlike escapeAttr) because this renders model names into the DOM on every
+  // list update; a malformed entry should fall back to an empty string, not crash the webview.
   const escapeHtml = (value) =>
     (value == null ? '' : String(value))
       .replace(/&/g, '&amp;')
@@ -206,7 +216,14 @@ const SCRIPT = `
   let dragIndex = null;
 
   function defaultModelsFor(provider) {
-    return (MODEL_CATALOG[provider] || []).map((m) => ({ name: m.name, rpm: m.rpm }));
+    const providerModels = MODEL_CATALOG[provider];
+    if (!providerModels) {
+      // A provider with no catalog entry silently produced an empty list before this warning —
+      // surfacing it makes a misconfigured/missing catalog entry debuggable instead of mysterious.
+      console.warn('No MODEL_CATALOG entry for provider "' + provider + '" — falling back to an empty model list.');
+      return [];
+    }
+    return providerModels.map((m) => ({ name: m.name, rpm: m.rpm }));
   }
 
   // Mirrors config_resolvers.parse_model_ladder: one 'name' or 'name: rpm' per line, '#' comments.
@@ -255,6 +272,13 @@ const SCRIPT = `
           '</li>',
       )
       .join('');
+    attachModelListListeners(list);
+  }
+
+  // Split out of renderModelList so rendering and event-wiring can be read separately; still
+  // called on every render because renderModelList replaces the list's DOM nodes wholesale, so
+  // there is nothing on the previous nodes worth preserving a listener on.
+  function attachModelListListeners(list) {
     for (const item of list.querySelectorAll('.model-item')) {
       item.addEventListener('dragstart', () => {
         dragIndex = Number(item.dataset.index);
@@ -314,18 +338,28 @@ const SCRIPT = `
     hideAddModelForm();
   });
 
-  function renderKeySection() {
-    const provider = checked('provider') || 'gemini';
-    const present = keyStatus[provider];
+  // The label/placeholder/link text describing which provider's key this is.
+  function renderKeyLabel(provider, present) {
     $('#key-label').textContent = provider === 'gemini' ? 'Gemini API key' : 'NVIDIA API key';
     $('#key-input').placeholder = present ? 'A key is stored — type to replace it' : 'Paste your key here';
+    $('#key-link').href = $('#key-link').dataset[provider];
+  }
+
+  // The present/absent status indicator: its class, its message, and the clear button's visibility.
+  function renderKeyStatusDisplay(present) {
     const status = $('#key-status');
     status.className = 'key-status ' + (present ? 'present' : 'absent');
     status.textContent = present
       ? '\\u2713 A key is stored for this provider.'
       : '\\u26a0 No key stored yet. Reviews cannot run until you add one.';
     $('#key-clear').style.display = present ? '' : 'none';
-    $('#key-link').href = $('#key-link').dataset[provider];
+  }
+
+  function renderKeySection() {
+    const provider = checked('provider') || 'gemini';
+    const present = keyStatus[provider];
+    renderKeyLabel(provider, present);
+    renderKeyStatusDisplay(present);
   }
 
   window.addEventListener('message', (event) => {
@@ -390,6 +424,10 @@ const SCRIPT = `
     });
   });
 
+  // Tells the extension host the page's listeners are wired up and it can reply; on 'ready' the
+  // host (settings-panel.ts) posts back a 'state' message with the current provider, model
+  // ladder, agents, min severity, and key status, which the 'message' handler above uses to
+  // populate the form for the first time.
   vscode.postMessage({ type: 'ready' });
 `;
 

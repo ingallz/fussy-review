@@ -23,7 +23,9 @@ export class ReviewStatusBar implements vscode.Disposable {
     private readonly watcher: ChangeWatcher,
   ) {
     this.item.command = 'fussyReview.showFindings';
-    this.subscriptions = [store.onFindingsChanged(() => this.render()), watcher.onFilesChanged(() => this.render())];
+    const onFindings = store.onFindingsChanged(() => this.render());
+    const onFiles = watcher.onFilesChanged(() => this.render());
+    this.subscriptions = [onFindings, onFiles];
   }
 
   /** `$(error) 2 $(warning) 5` — omits severities with nothing in them. */
@@ -71,7 +73,9 @@ export class ReviewStatusBar implements vscode.Disposable {
       this.item.tooltip = 'Nothing to review yet.';
     }
 
-    if (summary && (summary.failures || summary.quotaExhausted)) {
+    const hasFailures = Boolean(summary && summary.failures);
+    const hasQuotaIssues = Boolean(summary && summary.quotaExhausted);
+    if (summary && (hasFailures || hasQuotaIssues)) {
       this.item.tooltip += `\n${summary.failures} agent failure(s), ${summary.quotaExhausted} skipped on exhausted retries.`;
     }
   }
@@ -109,7 +113,9 @@ export class ReviewStatusBar implements vscode.Disposable {
   }
 
   dispose(): void {
-    vscode.Disposable.from(...this.subscriptions).dispose();
+    if (this.subscriptions) {
+      vscode.Disposable.from(...this.subscriptions).dispose();
+    }
     this.item.dispose();
   }
 }

@@ -44,6 +44,10 @@ MAX_DIFF_CHARS = int_env("MAX_DIFF_CHARS", 35000)
 # than merely reviewing sequentially.
 MIN_CONCURRENT_AGENTS = 1
 MAX_CONCURRENT_AGENTS = max(MIN_CONCURRENT_AGENTS, int_env("MAX_CONCURRENT_AGENTS", 25))
+# Separate, smaller cap for the context-prep pool: that pool does CPU-bound tree-sitter
+# parsing and disk reads, not model calls, so it shouldn't scale with MAX_CONCURRENT_AGENTS
+# (which is sized for the model provider's RPM budget, paced by ai_service's token bucket).
+MAX_CONTEXT_PREP_WORKERS = min(MAX_CONCURRENT_AGENTS, 8)
 # Hard cap per agent per chunk, mirroring the prompts' own cap so a verbose model can't flood the PR.
 MAX_COMMENTS_PER_AGENT = int_env("MAX_COMMENTS_PER_AGENT", 10)
 # Reference context budget: MAX_SCOPE_LINES drops one oversized scope's body,

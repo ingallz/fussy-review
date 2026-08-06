@@ -16,6 +16,9 @@ const MAX_UNTRACKED_BYTES = 200_000;
 /** Caps concurrent `fs.promises.stat` calls so a repo with thousands of untracked files can't exhaust file descriptors. */
 const CONCURRENT_STAT_LIMIT = 50;
 
+/** Bounds each untracked-file `stat` call so a slow/network filesystem can't hang the whole refresh. */
+const STAT_TIMEOUT_MS = 5_000;
+
 export interface ChangedFile {
   /** Repository-relative, forward-slashed — the form git and the engine both use. */
   path: string;
@@ -31,7 +34,8 @@ function git(args: string[], cwd: string): Promise<string> {
     // Diffs of a large working tree comfortably exceed the default 1 MB buffer.
     execFile('git', args, { cwd, maxBuffer: 32 * 1024 * 1024, timeout: 30_000 }, (error, stdout, stderr) => {
       if (error) {
-        reject(new Error(stderr.trim() || error.message));
+        const trimmedStderr = stderr.trim();
+        reject(new Error(trimmedStderr ? `${error.message}: ${trimmedStderr}` : error.message));
         return;
       }
       resolve(stdout);
@@ -67,6 +71,29 @@ function parseNumstat(output: string): ChangedFile[] {
   return files;
 }
 
+/**
+ * `fs.promises.stat` with a hard deadline.
+ *
+ * `stat` has no built-in timeout, so a slow or unresponsive filesystem (a network drive, a
+ * stalled mount) can hang indefinitely. That would block the whole `unstagedChanges` call, not
+ * just the one file, so every call here is bounded.
+ */
+function statWithTimeout(filePath: string, timeoutMs: number): Promise<fs.Stats> {
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error(`stat timed out after ${timeoutMs}ms: ${filePath}`)), timeoutMs);
+    fs.promises.stat(filePath).then(
+      (stats) => {
+        clearTimeout(timer);
+        resolve(stats);
+      },
+      (error: unknown) => {
+        clearTimeout(timer);
+        reject(error);
+      },
+    );
+  });
+}
+
 async function untrackedFiles(repoRoot: string): Promise<ChangedFile[]> {
   const output = await git(['ls-files', '--others', '--exclude-standard', '-z'], repoRoot);
   const paths = output.split('\0').filter(Boolean);
@@ -76,9 +103,9 @@ async function untrackedFiles(repoRoot: string): Promise<ChangedFile[]> {
     const chunkStats = await Promise.all(
       chunk.map(async (filePath) => {
         try {
-          return (await fs.promises.stat(path.join(repoRoot, filePath))).size;
+          return (await statWithTimeout(path.join(repoRoot, filePath), STAT_TIMEOUT_MS)).size;
         } catch {
-          return undefined; // vanished between listing and stat; nothing to review
+          return undefined; // vanished between listing and stat, or the stat hung; nothing to review
         }
       }),
     );

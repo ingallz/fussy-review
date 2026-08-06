@@ -57,8 +57,35 @@ class ReviewReporter(Protocol):
     def run_failed(self, message: str) -> None: ...
 
 
-class ConsoleReporter:
-    """Human-readable narration, matching what the GitHub Action log has always shown."""
+class NoOpReporter:
+    """Default no-op implementations for the informational `ReviewReporter` hooks.
+
+    `agent_throttled`, `agent_attempt`, and `run_finished` report progress a reporter may have
+    nothing to add for. A reporter that doesn't care about one inherits a silent default here
+    instead of redeclaring an empty method itself, so `ConsoleReporter` and `JsonReporter` (and
+    any reporter added later) only override the hooks they actually use.
+    """
+
+    def agent_throttled(self, display: str, seconds: float, model: str) -> None:
+        """No-op by default. `ConsoleReporter` relies on this because `ai_service` already
+        logs every rate-limit wait, and repeating it here would double every line of an
+        already chatty CI log."""
+
+    def agent_attempt(self, display: str, number: int, total: int, model: str) -> None:
+        """No-op by default. `ConsoleReporter` relies on this for the same reason: `ai_service`
+        logs the model and attempt as each request goes out."""
+
+    def run_finished(self, findings: list[Finding], failures: int, quota_exhausted: int, fix_prompt: str) -> None:
+        """No-op by default. `ConsoleReporter` relies on this because `review.py`'s own
+        `main()` already prints the run's outcome once `review_diff` returns."""
+
+
+class ConsoleReporter(NoOpReporter):
+    """Human-readable narration, matching what the GitHub Action log has always shown.
+
+    Leaves `agent_throttled`, `agent_attempt`, and `run_finished` as the silent defaults
+    inherited from `NoOpReporter` — see there for why each is a no-op here.
+    """
 
     def run_started(
         self, provider_label: str, model: str, diff_chars: int, num_chunks: int, num_agents: int, rpm: int
@@ -86,15 +113,6 @@ class ConsoleReporter:
         print(f"  🤖 [Rule {index}/{total}] Running agent: {display}")
         print(f"  {_AGENT_SEPARATOR}")
 
-    def agent_throttled(self, display: str, seconds: float, model: str) -> None:
-        # Deliberately silent: `ai_service` already logs every rate-limit wait, and repeating it
-        # here would double every line of an already chatty CI log.
-        pass
-
-    def agent_attempt(self, display: str, number: int, total: int, model: str) -> None:
-        # Silent for the same reason: `ai_service` logs the model and attempt as each request goes out.
-        pass
-
     def agent_finished(self, report: AgentReport, findings: list[Finding]) -> None:
         print(f"    Got {report.reported} review(s)")
         if report.unmatched:
@@ -112,11 +130,6 @@ class ConsoleReporter:
 
     def note(self, message: str) -> None:
         print(message)
-
-    def run_finished(self, findings: list[Finding], failures: int, quota_exhausted: int, fix_prompt: str) -> None:
-        # `review.py`'s own `main()` already prints the run's outcome (posted comments, failures,
-        # quota status) once `review_diff` returns, so there is nothing left to say here.
-        pass
 
     def run_failed(self, message: str) -> None:
         print(f"❌ {message}", file=sys.stderr)
