@@ -11,6 +11,11 @@ permissions:
 jobs:
   review:
     runs-on: ubuntu-latest
+    env:
+      # Assumes the configured provider's models can sustain this many concurrent requests
+      # without tripping their RPM budget — ai_service's per-model token bucket paces requests
+      # within that budget, but a low-RPM model will still queue heavily at this concurrency.
+      MAX_CONCURRENT_AGENTS: "25"
     steps:
       - name: Checkout repository
         uses: actions/checkout@v5

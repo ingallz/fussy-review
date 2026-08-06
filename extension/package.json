@@ -1,0 +1,318 @@
+{
+  "name": "fussy-review",
+  "displayName": "Fussy Review — Multi-Agent Code Review",
+  "description": "Watches your unstaged git changes and reviews them with 5 independent AI agents (Gemini or NVIDIA NIM). Entirely local — no GitHub account, token, or pull request needed.",
+  "version": "0.1.0",
+  "publisher": "fussy-review",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ingallz/fussy-review.git"
+  },
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Linters",
+    "Programming Languages",
+    "SCM Providers"
+  ],
+  "keywords": [
+    "code review",
+    "ai",
+    "gemini",
+    "nvidia nim",
+    "git"
+  ],
+  "main": "./out/extension.js",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "commands": [
+      {
+        "command": "fussyReview.openSettings",
+        "title": "Open Settings",
+        "category": "Fussy Review",
+        "icon": "$(settings-gear)"
+      },
+      {
+        "command": "fussyReview.review",
+        "title": "Review Unstaged Changes",
+        "category": "Fussy Review",
+        "icon": "$(play)"
+      },
+      {
+        "command": "fussyReview.reviewCurrentFile",
+        "title": "Review Unstaged Changes in Current File",
+        "category": "Fussy Review"
+      },
+      {
+        "command": "fussyReview.refresh",
+        "title": "Refresh Unstaged Changes",
+        "category": "Fussy Review",
+        "icon": "$(refresh)"
+      },
+      {
+        "command": "fussyReview.cancel",
+        "title": "Cancel Running Review",
+        "category": "Fussy Review",
+        "icon": "$(debug-stop)"
+      },
+      {
+        "command": "fussyReview.clearFindings",
+        "title": "Clear Findings",
+        "category": "Fussy Review",
+        "icon": "$(clear-all)"
+      },
+      {
+        "command": "fussyReview.copyFixPrompt",
+        "title": "Copy Fix-It Prompt for an AI Coding Agent",
+        "category": "Fussy Review",
+        "icon": "$(clippy)"
+      },
+      {
+        "command": "fussyReview.setApiKey",
+        "title": "Set API Key",
+        "category": "Fussy Review"
+      },
+      {
+        "command": "fussyReview.clearApiKey",
+        "title": "Clear Stored API Key",
+        "category": "Fussy Review"
+      },
+      {
+        "command": "fussyReview.installDependencies",
+        "title": "Install Python Dependencies",
+        "category": "Fussy Review"
+      },
+      {
+        "command": "fussyReview.showLog",
+        "title": "Show Log",
+        "category": "Fussy Review",
+        "icon": "$(output)"
+      }
+    ],
+    "viewsContainers": {
+      "activitybar": [
+        {
+          "id": "fussyReview",
+          "title": "Fussy Review",
+          "icon": "resources/activity-icon.svg"
+        }
+      ]
+    },
+    "views": {
+      "fussyReview": [
+        {
+          "id": "fussyReview.agents",
+          "name": "Agents",
+          "type": "webview",
+          "icon": "resources/activity-icon.svg"
+        },
+        {
+          "id": "fussyReview.fixPrompt",
+          "name": "Fix Prompt",
+          "type": "webview",
+          "icon": "resources/activity-icon.svg"
+        },
+        {
+          "id": "fussyReview.findings",
+          "name": "Unstaged Changes",
+          "icon": "resources/activity-icon.svg"
+        }
+      ]
+    },
+    "viewsWelcome": [
+      {
+        "view": "fussyReview.findings",
+        "contents": "No unstaged changes to review.\n\nEdit a tracked file, or add a new one, and it shows up here.\n\nFirst run? Pick a provider, add your API key, and choose which criteria run:\n[Open Settings](command:fussyReview.openSettings)"
+      }
+    ],
+    "menus": {
+      "view/title": [
+        {
+          "command": "fussyReview.review",
+          "when": "view == fussyReview.findings && !fussyReview.running && fussyReview.hasChanges",
+          "group": "navigation@1"
+        },
+        {
+          "command": "fussyReview.cancel",
+          "when": "view == fussyReview.findings && fussyReview.running",
+          "group": "navigation@1"
+        },
+        {
+          "command": "fussyReview.copyFixPrompt",
+          "when": "view == fussyReview.findings && fussyReview.hasFindings",
+          "group": "navigation@2"
+        },
+        {
+          "command": "fussyReview.clearFindings",
+          "when": "view == fussyReview.findings && fussyReview.hasFindings",
+          "group": "navigation@3"
+        },
+        {
+          "command": "fussyReview.refresh",
+          "when": "view == fussyReview.findings",
+          "group": "navigation@4"
+        },
+        {
+          "command": "fussyReview.openSettings",
+          "when": "view == fussyReview.findings",
+          "group": "navigation@5"
+        },
+        {
+          "command": "fussyReview.showLog",
+          "when": "view == fussyReview.findings",
+          "group": "1_log"
+        }
+      ],
+      "scm/title": [
+        {
+          "command": "fussyReview.review",
+          "when": "scmProvider == git",
+          "group": "navigation"
+        }
+      ],
+      "editor/context": [
+        {
+          "command": "fussyReview.reviewCurrentFile",
+          "when": "editorTextFocus",
+          "group": "fussyReview"
+        }
+      ]
+    },
+    "configuration": {
+      "title": "Fussy Review",
+      "properties": {
+        "fussyReview.provider": {
+          "type": "string",
+          "enum": [
+            "gemini",
+            "nvidia"
+          ],
+          "default": "gemini",
+          "markdownDescription": "Model backend. `gemini` uses Google AI Studio; `nvidia` uses the OpenAI-compatible NVIDIA NIM endpoint. Each keeps its own stored API key — set it with **Fussy Review: Set API Key**."
+        },
+        "fussyReview.model": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Pin the model to start from, e.g. `gemini-3.6-flash` or `z-ai/glm-5.2`, overriding the first entry of `#fussyReview.modelLadder#`. Leave empty (the default) so the ladder's own order decides. The **Fussy Review Settings** panel manages the ladder as a single ordered list and clears this on every save — set it here only if you are not using that panel."
+        },
+        "fussyReview.modelLadder": {
+          "type": "string",
+          "default": "",
+          "editPresentation": "multilineText",
+          "markdownDescription": "The fallback order a run derisks through on failure, one `model` or `model: requestsPerMinute` per line — earlier lines are tried first, and a name outside the built-in catalog is added rather than rejected. Leave empty to use the selected provider's built-in ladder. Editable as a drag-to-reorder list in the **Fussy Review Settings** panel."
+        },
+        "fussyReview.nvidiaBaseUrl": {
+          "type": "string",
+          "default": "",
+          "markdownDescription": "Override the NVIDIA endpoint to review through a self-hosted NIM container. Empty uses `https://integrate.api.nvidia.com/v1`."
+        },
+        "fussyReview.agents": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "readability": {
+              "type": "boolean"
+            },
+            "correctness": {
+              "type": "boolean"
+            },
+            "maintainability": {
+              "type": "boolean"
+            },
+            "performance": {
+              "type": "boolean"
+            },
+            "reliability": {
+              "type": "boolean"
+            }
+          },
+          "default": {
+            "readability": true,
+            "correctness": true,
+            "maintainability": true,
+            "performance": true,
+            "reliability": true
+          },
+          "description": "Which of the five specialist agents run. Each disabled agent is one fewer model call per chunk."
+        },
+        "fussyReview.minSeverity": {
+          "type": "string",
+          "enum": [
+            "blocker",
+            "warning",
+            "nit"
+          ],
+          "default": "nit",
+          "description": "Lowest severity worth reporting. 'blocker' gives a quiet, high-signal review."
+        },
+        "fussyReview.maxConcurrentAgents": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 25,
+          "default": 25,
+          "markdownDescription": "How many agents wait on the model at once. Lower is gentler on rate limits and costs the same overall; higher finishes sooner. Adjustable from the **Agents** view in the sidebar."
+        },
+        "fussyReview.requestTimeoutSeconds": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 0,
+          "markdownDescription": "Seconds a single model request may take before it is abandoned and retried. `0` uses the engine default (120). Cutting a reasoning model off mid-answer turns one slow request into a whole retry-and-derank sequence, so lower this only if requests are genuinely hanging."
+        },
+        "fussyReview.attemptsPerModel": {
+          "type": "integer",
+          "minimum": 0,
+          "maximum": 10,
+          "default": 0,
+          "markdownDescription": "Failures tolerated on one model before dropping to the next in the fallback ladder. `0` uses the engine default (5). Higher keeps findings coming from your preferred model, at the cost of a longer wait before a genuinely broken model is abandoned — the whole retry budget scales with it."
+        },
+        "fussyReview.maxCommentsPerAgent": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 10,
+          "description": "Hard cap on findings kept per agent per diff chunk. 0 disables the cap."
+        },
+        "fussyReview.maxDiffChars": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 35000,
+          "description": "Diffs larger than this are split into chunks reviewed one after another."
+        },
+        "fussyReview.maxContextChars": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 60000,
+          "description": "Budget for the read-only reference context: the current source of every function and class the diff touches. 0 disables it."
+        },
+        "fussyReview.maxScopeLines": {
+          "type": "integer",
+          "minimum": 0,
+          "default": 150,
+          "description": "A function or class longer than this contributes its name to the reference context but not its body."
+        },
+        "fussyReview.pythonPath": {
+          "type": "string",
+          "default": "",
+          "description": "Python 3.11+ interpreter to run the review engine with. Empty auto-detects, falling back to a managed virtual environment this extension creates and installs into."
+        }
+      }
+    }
+  },
+  "scripts": {
+    "bundle-python": "node scripts/bundle-python.mjs",
+    "clean": "node -e \"require('fs').rmSync('out', {recursive: true, force: true})\"",
+    "compile": "tsc -p .",
+    "watch": "tsc -watch -p .",
+    "vscode:prepublish": "npm run clean && npm run bundle-python && npm run compile",
+    "package": "vsce package"
+  },
+  "devDependencies": {
+    "@types/node": "^20.14.0",
+    "@types/vscode": "^1.90.0",
+    "@vscode/vsce": "^3.2.0",
+    "typescript": "^5.5.0"
+  }
+}

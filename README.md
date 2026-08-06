@@ -4,9 +4,12 @@
 [![Powered by Gemini](https://img.shields.io/badge/Powered%20by-Gemini%20AI-4285F4)](https://aistudio.google.com/)
 [![Powered by NVIDIA NIM](https://img.shields.io/badge/Powered%20by-NVIDIA%20NIM-76B900)](https://build.nvidia.com/)
 
-An automated GitHub Action for Pull Request code reviews powered by **Google Gemini AI** or **NVIDIA NIM** using a **Multi-Agent Architecture (5 Independent AI Reviewers)**.
+Code review powered by **Google Gemini AI** or **NVIDIA NIM** using a **Multi-Agent Architecture (5 Independent AI Reviewers)**, in two places:
 
-Drop it into any repository's workflow and every PR gets an instant, structured review — inline comments, no manual setup beyond an API key.
+- **As a GitHub Action.** Drop it into any repository's workflow and every PR gets an instant, structured review — inline comments, no manual setup beyond an API key.
+- **As a VS Code extension.** The same five agents review your **unstaged changes** locally, before you stage or commit. No GitHub account, token, or pull request involved. See **[Use it in VS Code](#-use-it-in-vs-code)**.
+
+Both run the same engine: the same prompts, the same severity model, the same tree-sitter reference context. Only the diff source and where the findings land differ.
 
 ---
 
@@ -14,6 +17,7 @@ Drop it into any repository's workflow and every PR gets an instant, structured 
 
 - [Key Features](#-key-features)
 - [Live Examples](#-live-examples)
+- [Use it in VS Code](#-use-it-in-vs-code)
 - [Setup & Usage Guide](#-setup--usage-guide)
 - [Configuration Reference](#️-configuration-reference)
 - [Repository Structure](#-repository-structure)
@@ -73,6 +77,47 @@ Want to see the action in action before wiring it into your own repo? Browse rea
 **➡️ [View example reviews on closed PRs](https://github.com/ingallz/fussy-review/pulls?q=is%3Apr+is%3Aclosed)**
 
 Each linked PR shows the actual inline comments the agents posted and the chunking behavior on larger diffs — a good reference for what to expect on your own pull requests.
+
+---
+
+## 💻 Use it in VS Code
+
+A pull-request review arrives after you have already pushed. The extension moves the same five agents to the moment the code is still in your editor.
+
+It **watches your unstaged changes** — the activity-bar view and the status bar always show which files changed and by how much, which costs nothing but a `git diff --numstat`. **Reviewing is an explicit action**: press ▶ and the agents read the diff. Nothing is triggered by saving, and no model call happens until you ask for one.
+
+Findings land in the **Problems panel** as diagnostics (`blocker` → Error, `warning` → Warning, `nit` → Info) and in the tree grouped under their file. **Copy Fix-It Prompt** puts the whole review on your clipboard as one prompt for Claude Code, Cursor, or Copilot.
+
+New, untracked files are included — the change most worth reviewing is the file you just created, and `git diff` alone would not show it.
+
+### Getting started
+
+```bash
+cd extension
+npm install
+npm run compile
+npm run package          # produces fussy-review-0.1.0.vsix
+code --install-extension fussy-review-0.1.0.vsix
+```
+
+Then, in VS Code, run **Fussy Review: Set API Key** from the Command Palette and press ▶. Python 3.11+ is the only prerequisite; the extension offers to create its own virtual environment and install the engine's dependencies into it, leaving your system and project Pythons alone.
+
+Full command list, settings, and cost-control notes: **[extension/README.md](extension/README.md)**.
+
+### The engine is also a CLI
+
+The local entrypoint runs standalone, and supports scopes the extension deliberately does not surface:
+
+```bash
+export GEMINI_API_KEY=…
+python .github/scripts/local_review.py --scope unstaged            # what the extension reviews
+python .github/scripts/local_review.py --scope staged              # staged changes only
+python .github/scripts/local_review.py --scope working             # staged + unstaged
+python .github/scripts/local_review.py --scope branch --base main  # the branch's own work
+python .github/scripts/local_review.py --scope working --path src/api.py
+```
+
+It writes one JSON object per line on stdout and human-readable logging on stderr, so it drops into a pre-commit hook or any other tooling without a GitHub token.
 
 ---
 
@@ -171,7 +216,8 @@ Additional knobs are read straight from the environment (`env:`) and rarely need
 | `NVIDIA_TEMPERATURE` | `0.2` | Sampling temperature for the NVIDIA backend. |
 | `REQUEST_TIMEOUT_S` | `120` (gemini) / `300` (nvidia) | Per-request timeout before the attempt is retried or deranked. |
 | `MAX_DIFF_CHARS` | `35000` | Chunk size the PR diff is split into. |
-| `MAX_CONCURRENT_AGENTS` | `5` | Agents queried in parallel per chunk. |
+| `MAX_CONCURRENT_AGENTS` | `25` | Agents queried in parallel per chunk. |
+| `MODEL_LADDER_CONFIG` | built-in catalog | Override the fallback order for the selected provider: one `model` or `model: requestsPerMinute` per line, tried top to bottom. A name outside the built-in catalog is added rather than rejected. Empty keeps the provider's catalog ladder as-is. |
 
 ---
 
@@ -194,16 +240,20 @@ Additional knobs are read straight from the environment (`env:`) and rarely need
 │   │   │   │   ├── gemini_provider.py  # Google Gemini backend (google-genai)
 │   │   │   │   └── nvidia_provider.py  # NVIDIA NIM backend (OpenAI-compatible)
 │   │   │   ├── ai_service.py         # Rate limiting, retries & model deranking
-│   │   │   ├── conversation_service.py # PR conversation (issue) comments
 │   │   │   ├── github_service.py     # GitHub REST API service (Diff, review & PR comments)
 │   │   │   └── http_client.py        # Shared GitHub request headers, retries & TLS setup
 │   │   ├── reporting/
-│   │   │   └── fix_prompt.py         # Whole run's findings as one paste-ready AI prompt
+│   │   │   ├── fix_prompt.py         # Whole run's findings as one paste-ready AI prompt
+│   │   │   ├── json_reporter.py      # NDJSON progress events for the IDE extension
+│   │   │   └── progress.py           # Reporter contract & the CI console implementation
 │   │   ├── config.py             # Every setting resolved from the environment (values only)
 │   │   ├── config_resolvers.py   # Validation & normalization behind each config setting
 │   │   ├── env_readers.py        # Typed env-var readers (int/float/bool)
+│   │   ├── local_diff.py         # Builds the diff to review from the local git repository
+│   │   ├── local_review.py       # IDE entrypoint: local changes in, NDJSON findings out
 │   │   ├── model_catalog.py      # Per-provider model ladders & their RPM limits
-│   │   ├── review.py             # Main entrypoint orchestrating the 5 review agents
+│   │   ├── review.py             # GitHub entrypoint: PR diff in, inline comments out
+│   │   ├── review_engine.py      # The shared pipeline both entrypoints run the agents through
 │   │   └── schemas.py            # Definitive Pydantic schemas for AI outputs
 │   ├── prompts/                # System prompts for the 5 specialized agents
 │   │   ├── _common.md          # Shared context limits, evidence bar & output contract
@@ -214,6 +264,21 @@ Additional knobs are read straight from the environment (`env:`) and rarely need
 │   │   └── reliability.md
 │   └── workflows/
 │       └── pr-review.yml       # GitHub Actions workflow definition
+├── extension/                  # VS Code extension (see extension/README.md)
+│   ├── src/
+│   │   ├── change-watcher.ts   # Keeps the unstaged-change set live, without reviewing
+│   │   ├── diagnostics.ts      # Findings → Problems panel, re-anchored against edits
+│   │   ├── extension.ts        # Activation & command wiring
+│   │   ├── findings-store.ts   # The current run's findings, shared by every view
+│   │   ├── findings-view.ts    # Activity-bar tree: changed files & their findings
+│   │   ├── git.ts              # Repository root & the unstaged file list
+│   │   ├── protocol.ts         # The NDJSON contract with local_review.py
+│   │   ├── python-env.ts       # Interpreter discovery & managed venv bootstrap
+│   │   ├── review-runner.ts    # Spawns the engine, parses its event stream
+│   │   ├── review-session.ts   # One review, start to finish
+│   │   ├── settings.ts         # VS Code settings → the engine's environment
+│   │   └── status-bar.ts       # Unstaged badge, live progress, findings tally
+│   └── scripts/bundle-python.mjs # Copies the engine into the packaged .vsix
 ├── action.yml                  # Composite GitHub Action manifest
 ├── requirements.txt             # Pinned Python dependencies installed by the action
 └── README.md

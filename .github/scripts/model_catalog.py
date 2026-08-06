@@ -12,18 +12,26 @@ _GEMINI_MODELS = [
     ("gemini-3.1-flash-lite", 15),
 ]
 
-# Every entry was verified to answer a JSON-schema-constrained request with output that
-# validates against `schemas.AgentReviewResult`. RPMs sit well under the free tier's
-# ~40/minute account-wide budget, since agents run concurrently while the limiter only
-# paces one model at a time.
+# Entries are expected to answer a JSON-schema-constrained request with output that validates
+# against `schemas.AgentReviewResult`. RPMs sit well under the free tier's ~40/minute
+# account-wide budget, since agents run concurrently while the limiter only paces one model
+# at a time.
 _NVIDIA_MODELS = [
     ("minimaxai/minimax-m3", 25),
+    ("deepseek-ai/deepseek-v4-flash", 25),
     ("z-ai/glm-5.2", 25),
+    ("thinkingmachines/inkling", 25),
+    ("stepfun-ai/step-3.7-flash", 25),
     ("deepseek-ai/deepseek-v4-pro", 25),
     ("nvidia/nemotron-3-super-120b-a12b", 25),
 ]
 
 _PROVIDER_MODELS = {"gemini": _GEMINI_MODELS, "nvidia": _NVIDIA_MODELS}
+
+# Assumed budget for a model neither the catalog nor MODEL_LADDER_CONFIG gives an RPM for.
+# 10 is a conservative floor picked to sit under every free-tier limit above (5-25 rpm) — revisit
+# it if a provider's free tier drops below that.
+DEFAULT_RPM = 10
 
 
 def models_for(provider: str) -> list[tuple[str, int]]:

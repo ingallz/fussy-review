@@ -1,0 +1,9 @@
+.vscode/**
+.gitignore
+node_modules/**
+out/**/*.map
+scripts/**
+src/**
+tsconfig.json
+**/__pycache__/**
+**/*.pyc
