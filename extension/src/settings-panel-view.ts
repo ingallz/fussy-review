@@ -190,7 +190,7 @@ const SCRIPT = `
   const $ = (sel) => document.querySelector(sel);
   const checked = (name) => document.querySelector(\`input[name="\${name}"]:checked\`)?.value;
   const escapeHtml = (value) =>
-    String(value)
+    (value == null ? '' : String(value))
       .replace(/&/g, '&amp;')
       .replace(/"/g, '&quot;')
       .replace(/</g, '&lt;')
@@ -399,7 +399,9 @@ export function renderSettingsHtml(rawNonce: string): string {
     // inline style and script and silently breaks the whole page — fail loudly instead.
     throw new Error('renderSettingsHtml requires a non-empty nonce.');
   }
-  const nonce = escapeAttr(rawNonce);
+  // Not HTML-escaped: the nonce must match byte-for-byte between the CSP header and the
+  // `nonce` attributes below, and the generator only ever produces alphanumeric characters.
+  const nonce = rawNonce;
   return `<!DOCTYPE html>
 <html lang="en">
 <head>

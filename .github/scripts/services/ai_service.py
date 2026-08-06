@@ -190,13 +190,17 @@ def reserve_request_slot(model: str) -> float:
         now = time.monotonic()
         last = _rate_updated.get(model, now)
         elapsed = max(0.0, now - last)
-        tokens = min(capacity, _rate_tokens.get(model, capacity) + elapsed * refill_per_second)
+        previous_tokens = _rate_tokens.get(model, capacity)
+        refilled_tokens = previous_tokens + elapsed * refill_per_second
+        tokens = min(capacity, refilled_tokens)
         _rate_updated[model] = now
-        _rate_tokens[model] = tokens - 1.0
+        remaining_tokens = tokens - 1.0
+        _rate_tokens[model] = remaining_tokens
         # A whole token available means the budget covers this request right now.
         if tokens >= 1.0:
             return 0.0
-        wait_seconds = (1.0 - tokens) / refill_per_second
+        token_deficit = 1.0 - tokens
+        wait_seconds = token_deficit / refill_per_second
         return wait_seconds
 
 
@@ -221,8 +225,11 @@ def resolve_rpm(model: str) -> int:
     return requests_per_minute
 
 
+SECONDS_PER_MINUTE = 60.0
+
+
 def get_rate_limit_delay(model: str) -> float:
     """Steady-state spacing once a model's burst budget is spent."""
-    return 60.0 / resolve_rpm(model)
+    return SECONDS_PER_MINUTE / resolve_rpm(model)
 
 

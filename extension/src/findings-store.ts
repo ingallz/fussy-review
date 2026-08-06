@@ -56,7 +56,7 @@ export class FindingsStore implements vscode.Disposable {
     const counts = Object.fromEntries(SEVERITIES.map((severity) => [severity, 0])) as Record<Severity, number>;
     for (const findings of this.byPath.values()) {
       for (const finding of findings) {
-        counts[finding.severity] = (counts[finding.severity] ?? 0) + 1;
+        counts[finding.severity] += 1;
       }
     }
     return counts;

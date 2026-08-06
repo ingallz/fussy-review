@@ -9,6 +9,7 @@ import json
 import sys
 import threading
 
+from diff_processing.diff_parser import Finding
 from reporting.progress import AgentReport
 
 # Fields of a `Finding` an editor needs. `fingerprint` doubles as a stable id across runs,
@@ -63,7 +64,7 @@ class JsonReporter:
     def agent_attempt(self, display: str, number: int, total: int, model: str) -> None:
         self._emit("agent_attempt", agent=display, attempt=number, maxAttempts=total, model=model)
 
-    def agent_finished(self, report: AgentReport, findings: list) -> None:
+    def agent_finished(self, report: AgentReport, findings: list[Finding]) -> None:
         self._emit(
             "agent_finished", agent=report.display, reported=report.reported,
             unmatched=report.unmatched, filtered=report.filtered, kept=report.kept,
@@ -76,7 +77,7 @@ class JsonReporter:
     def note(self, message: str) -> None:
         self._emit("note", message=message)
 
-    def run_finished(self, findings: list, failures: int, quota_exhausted: int, fix_prompt: str) -> None:
+    def run_finished(self, findings: list[Finding], failures: int, quota_exhausted: int, fix_prompt: str) -> None:
         self._emit(
             "run_finished", total=len(findings), failures=failures,
             quotaExhausted=quota_exhausted, fixPrompt=fix_prompt,

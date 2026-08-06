@@ -159,8 +159,8 @@ export async function resolvePythonEnv(
   context: vscode.ExtensionContext,
   configuredPath: string,
   log: vscode.LogOutputChannel,
+  engine: { scriptsDir: string; requirements: string } = locateEngine(context.extensionPath),
 ): Promise<PythonEnv> {
-  const engine = locateEngine(context.extensionPath);
   const managed = venvPython(path.join(context.globalStorageUri.fsPath, VENV_DIR_NAME));
   const candidates = configuredPath ? [configuredPath] : [managed, ...interpreterCandidates('')];
 
@@ -195,7 +195,7 @@ export async function installDependencies(
   const target = venvPython(venvRoot);
 
   if (!fs.existsSync(target)) {
-    const seed = await resolvePythonEnv(context, configuredPath, log);
+    const seed = await resolvePythonEnv(context, configuredPath, log, engine);
     log.info(`Creating virtual environment at ${venvRoot}`);
     await fs.promises.mkdir(context.globalStorageUri.fsPath, { recursive: true });
     const created = await run(seed.executable, ['-m', 'venv', venvRoot], log, INSTALL_RUN_TIMEOUT_MS);

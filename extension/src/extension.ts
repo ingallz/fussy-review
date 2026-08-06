@@ -26,6 +26,9 @@ import { ReviewStatusBar } from './status-bar';
 /** The provider currently selected in settings, with its display label looked up alongside it. */
 function resolveCurrentProvider(): { provider: Provider; label: string } {
   const { provider } = readSettings();
+  if (!PROVIDER_KEYS[provider]) {
+    throw new Error(`Invalid or missing provider in settings: ${provider}`);
+  }
   return { provider, label: PROVIDER_KEYS[provider].label };
 }
 

@@ -80,7 +80,7 @@ const SCRIPT = `
   const formatSeconds = (ms) => (ms / 1000).toFixed(ms < SECONDS_PRECISION_THRESHOLD_MS ? 1 : 0) + 's';
   // Drop the org prefix: 'minimaxai/minimax-m3' is only ever ambiguous with itself here, and
   // the sidebar is too narrow to spend characters on the vendor.
-  const stripOrgPrefix = (m) => (m || '').split('/').pop();
+  const stripOrgPrefix = (model) => (model || '').split('/').pop();
   const formatFindings = (a) => {
     const dropped = a.reported - a.kept;
     const base = a.kept === 0 ? 'clean' : a.kept + (a.kept === 1 ? ' finding' : ' findings');
@@ -89,40 +89,40 @@ const SCRIPT = `
 
   // Pure: takes "now" as a parameter instead of reading the clock itself, so the string-building
   // logic is testable in principle even though \`meta\` below is the one that actually runs live.
-  function formatMeta(a, now) {
-    if (a.phase === 'off') return 'off';
-    if (a.phase === 'throttled') {
-      const left = a.throttledUntil ? Math.max(0, a.throttledUntil - now) : 0;
+  function formatMeta(agent, now) {
+    if (agent.phase === 'off') return 'off';
+    if (agent.phase === 'throttled') {
+      const left = agent.throttledUntil ? Math.max(0, agent.throttledUntil - now) : 0;
       return 'rate limit \\u00b7 ' + formatSeconds(left) + ' left';
     }
-    if (a.phase === 'running') {
-      return 'waiting on model' + (a.startedAt ? ' \\u00b7 ' + formatSeconds(now - a.startedAt) : '');
+    if (agent.phase === 'running') {
+      return 'waiting on model' + (agent.startedAt ? ' \\u00b7 ' + formatSeconds(now - agent.startedAt) : '');
     }
     // Says *why* it is idle: it finished a part and is waiting for a free slot, not stalled.
-    if (a.phase === 'queued') {
-      return formatFindings(a) + ' \\u00b7 queued';
+    if (agent.phase === 'queued') {
+      return formatFindings(agent) + ' \\u00b7 queued';
     }
-    if (a.phase === 'failed') return 'failed';
-    if (a.phase === 'exhausted') return 'retries out';
-    if (a.phase === 'done') return formatFindings(a) + (a.elapsedMs ? ' \\u00b7 ' + formatSeconds(a.elapsedMs) : '');
+    if (agent.phase === 'failed') return 'failed';
+    if (agent.phase === 'exhausted') return 'retries out';
+    if (agent.phase === 'done') return formatFindings(agent) + (agent.elapsedMs ? ' \\u00b7 ' + formatSeconds(agent.elapsedMs) : '');
     return '';
   }
 
-  function meta(a) {
-    return formatMeta(a, Date.now());
+  function meta(agent) {
+    return formatMeta(agent, Date.now());
   }
 
   // One segment per diff chunk: green once it is reported back, amber while a request for it
   // is in flight (including a rate-limit hold, which still occupies the slot), uncoloured
   // otherwise. Built from counts alone — which specific chunk each segment stands for does not
   // matter, only how many are in each state.
-  function chunkBar(a) {
-    if (a.chunks <= 1) return null;
+  function chunkBar(agent) {
+    if (agent.chunks <= 1) return null;
     const bar = document.createElement('div');
     bar.className = 'chunk-bar';
-    const done = Math.min(a.chunksDone, a.chunks);
-    const active = Math.min(a.inFlight, a.chunks - done);
-    const pending = Math.max(0, a.chunks - done - active);
+    const done = Math.min(agent.chunksDone, agent.chunks);
+    const active = Math.min(agent.inFlight, agent.chunks - done);
+    const pending = Math.max(0, agent.chunks - done - active);
     const segment = (state) => {
       const seg = document.createElement('span');
       seg.className = 'chunk-seg' + (state ? ' ' + state : '');

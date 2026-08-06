@@ -74,9 +74,9 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
             )
             if is_rate_limited and attempt < RATE_LIMIT_MAX_RETRIES:
                 retry_after = exc.headers.get("Retry-After")
-                # No explicit Retry-After from GitHub: back off harder each time, since a fixed
+                # No explicit Retry-After from GitHub: back off exponentially, since a fixed
                 # wait already proved too short once for a heavy request (e.g. a multi-comment review).
-                wait = float(retry_after) if retry_after else RATE_LIMIT_DEFAULT_WAIT_SECONDS * (attempt + 1)
+                wait = float(retry_after) if retry_after else RATE_LIMIT_DEFAULT_WAIT_SECONDS * (2 ** attempt)
                 _log.warning(
                     f"{method} {url} hit a secondary rate limit, retrying in {wait:.0f}s... "
                     f"(attempt {attempt + 1}/{RATE_LIMIT_MAX_RETRIES})"
@@ -95,7 +95,7 @@ def gh_request(url: str, *, data: bytes = None, method: str = "GET", headers: di
                 continue
             _log.error(
                 f"{method} {url} failed permanently with status {exc.code} after {attempt + 1} attempt(s). "
-                f"Response: {body}"
+                f"Response: {body[:500]}"
             )
             raise
         except urllib.error.URLError as exc:

@@ -99,12 +99,25 @@ def gh_post_review(repo: str, pr_number: str, github_token: str, comments: list[
     url = _repo_url("pulls", repo, pr_number, "/reviews")
     batches = [comments[i:i + REVIEW_BATCH_SIZE] for i in range(0, len(comments), REVIEW_BATCH_SIZE)] or [[]]
     posted = 0
+    failed_batches = []
     for i, batch in enumerate(batches):
-        gh_post_json(url, {"body": summary if i == 0 else "", "event": "COMMENT", "comments": batch}, github_token)
+        try:
+            gh_post_json(url, {"body": summary if i == 0 else "", "event": "COMMENT", "comments": batch}, github_token)
+        except Exception as exc:
+            failed_batches.append(i + 1)
+            _log.error(
+                f"Failed to post review batch {i + 1}/{len(batches)} ({len(batch)} comment(s)): {exc}"
+            )
+            continue
         posted += len(batch)
         print(f"  Posted review batch {i + 1}/{len(batches)}: {posted}/{len(comments)} inline comment(s) so far.")
         if i < len(batches) - 1:
             time.sleep(REVIEW_BATCH_DELAY_SECONDS)
+    if failed_batches:
+        raise RuntimeError(
+            f"Failed to post {len(failed_batches)}/{len(batches)} review batch(es) (#{failed_batches}); "
+            f"{posted}/{len(comments)} inline comment(s) were posted successfully."
+        )
 
 
 def gh_post_issue_comment(repo: str, pr_number: str, github_token: str, body: str) -> None:

@@ -90,9 +90,9 @@ def _resolve_ladder_rpm(name: str, rpm_part: str, catalog_rpm: dict[str, int], d
         return fallback
     try:
         rpm = int(rpm_part)
-        if rpm <= 0:
-            raise ValueError
     except ValueError:
+        rpm = None
+    if rpm is None or rpm <= 0:
         logger.warning(f"Invalid RPM {rpm_part!r} for model {name!r} in MODEL_LADDER_CONFIG; using {fallback}.")
         return fallback
     return rpm

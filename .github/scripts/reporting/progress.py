@@ -8,6 +8,8 @@ import sys
 from dataclasses import dataclass
 from typing import Protocol
 
+from diff_processing.diff_parser import Finding
+
 _SEPARATOR = "=" * 50
 _AGENT_SEPARATOR = "-" * 50
 
@@ -44,11 +46,15 @@ class ReviewReporter(Protocol):
 
     def agent_attempt(self, display: str, number: int, total: int, model: str) -> None: ...
 
-    def agent_finished(self, report: AgentReport, findings: list) -> None: ...
+    def agent_finished(self, report: AgentReport, findings: list[Finding]) -> None: ...
 
     def agent_failed(self, display: str, error: str, quota_exhausted: bool) -> None: ...
 
     def note(self, message: str) -> None: ...
+
+    def run_finished(self, findings: list[Finding], failures: int, quota_exhausted: int, fix_prompt: str) -> None: ...
+
+    def run_failed(self, message: str) -> None: ...
 
 
 class ConsoleReporter:
@@ -89,7 +95,7 @@ class ConsoleReporter:
         # Silent for the same reason: `ai_service` logs the model and attempt as each request goes out.
         pass
 
-    def agent_finished(self, report: AgentReport, findings: list) -> None:
+    def agent_finished(self, report: AgentReport, findings: list[Finding]) -> None:
         print(f"    Got {report.reported} review(s)")
         if report.unmatched:
             print(f"    ⚠️  Discarded {report.unmatched} finding(s): lineContent matched no added line in the diff.")
@@ -106,3 +112,11 @@ class ConsoleReporter:
 
     def note(self, message: str) -> None:
         print(message)
+
+    def run_finished(self, findings: list[Finding], failures: int, quota_exhausted: int, fix_prompt: str) -> None:
+        # `review.py`'s own `main()` already prints the run's outcome (posted comments, failures,
+        # quota status) once `review_diff` returns, so there is nothing left to say here.
+        pass
+
+    def run_failed(self, message: str) -> None:
+        print(f"❌ {message}", file=sys.stderr)
