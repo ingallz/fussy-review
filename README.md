@@ -15,6 +15,7 @@ Both run the same engine: the same prompts, the same severity model, the same tr
 
 ## 📚 Table of Contents
 
+- [Quick Overview](#-quick-overview)
 - [Key Features](#-key-features)
 - [Live Examples](#-live-examples)
 - [Use it in VS Code](#-use-it-in-vs-code)
@@ -22,6 +23,69 @@ Both run the same engine: the same prompts, the same severity model, the same tr
 - [Configuration Reference](#️-configuration-reference)
 - [Repository Structure](#-repository-structure)
 - [License](#-license)
+
+---
+
+## ⚡ Quick Overview
+
+### How it works
+
+```mermaid
+flowchart TD
+    A[PR diff / unstaged changes] --> B{Diff too large?}
+    B -->|Yes| C[Split into chunks]
+    B -->|No| D[Single chunk]
+    C --> E["Build reference context<br/>(tree-sitter reads the full function/class touched)"]
+    D --> E
+
+    subgraph Agents["5 independent AI agents — run in parallel"]
+        direction LR
+        R[Readability]
+        Co[Correctness]
+        M[Maintainability]
+        P[Performance]
+        S[Reliability & Security]
+    end
+
+    E --> Agents
+    Agents --> G["Merge same-line findings, filter by severity"]
+    G --> H[GitHub inline comments / VS Code Problems panel]
+```
+
+A raw diff only shows a few lines around each change, so a model can easily miss a guard clause sitting just outside it and report it as missing. The tree-sitter step fixes that by handing each agent the full source of the function or class the diff touches, not just the hunk.
+
+### Install in VS Code (fastest way)
+
+```bash
+code --install-extension extension/fussy-review-0.1.0.vsix
+```
+
+Then, in VS Code: run **Fussy Review: Set API Key** from the Command Palette, paste a free key from [Google AI Studio](https://aistudio.google.com/), edit a file, and press ▶. No GitHub account, push, or PR needed — findings show up in the **Problems** panel.
+
+### Install for PR reviews on GitHub
+
+1. Add a `GEMINI_API_KEY` repository secret (**Settings → Secrets and variables → Actions**) — get a key at [Google AI Studio](https://aistudio.google.com/).
+2. Create `.github/workflows/pr-review.yml`:
+   ```yaml
+   name: Multi-Agent PR Review
+   on:
+     pull_request:
+       types: [opened, synchronize, reopened]
+   permissions:
+     contents: read
+     pull-requests: write
+   jobs:
+     review:
+       runs-on: ubuntu-latest
+       steps:
+         - uses: actions/checkout@v5
+         - uses: ingallz/fussy-review@latest
+           env:
+             GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+   ```
+3. Open a PR — the review posts automatically as inline comments.
+
+*(Full configuration — per-agent toggles, NVIDIA NIM, severity thresholds — below.)*
 
 ---
 
@@ -100,7 +164,7 @@ npm run package          # produces fussy-review-0.1.0.vsix
 code --install-extension fussy-review-0.1.0.vsix
 ```
 
-Then, in VS Code, run **Fussy Review: Set API Key** from the Command Palette and press ▶. Python 3.11+ is the only prerequisite; the extension offers to create its own virtual environment and install the engine's dependencies into it, leaving your system and project Pythons alone.
+Python 3.11+ is the only prerequisite; the extension offers to create its own virtual environment and install the engine's dependencies into it, leaving your system and project Pythons alone.
 
 Full command list, settings, and cost-control notes: **[extension/README.md](extension/README.md)**.
 
@@ -123,20 +187,9 @@ It writes one JSON object per line on stdout and human-readable logging on stder
 
 ## 🚀 Setup & Usage Guide
 
-### Step 1: Add your provider's API key to Repository Secrets
+Add the API key secret for your provider (table in [Configuration Reference](#️-configuration-reference)), then create the workflow below. See [Quick Overview](#-quick-overview) for the minimal version of these same two steps.
 
-Navigate to your GitHub Repository → **Settings** → **Secrets and variables** → **Actions** → **New repository secret**, then add the key for the backend you want:
-
-| Provider | Secret name | Where to get it |
-| :--- | :--- | :--- |
-| `gemini` (default) | `GEMINI_API_KEY` | [Google AI Studio](https://aistudio.google.com/) |
-| `nvidia` | `NVIDIA_API_KEY` | [NVIDIA Build](https://build.nvidia.com/) — an `nvapi-…` key |
-
----
-
-### Step 2: Create a GitHub Workflow
-
-Create a file named `.github/workflows/pr-review.yml` in your repository:
+### Full workflow example
 
 ```yaml
 name: Multi-Agent PR Review
