@@ -86,7 +86,7 @@ export class FindingsStore implements vscode.Disposable {
    * Deduplicated on fingerprint plus agent: two chunks of one file can surface the same
    * finding, and the same line can legitimately draw comments from several agents.
    */
-  add(findings: Finding[]): void {
+  add(findings: Finding[], fixPrompt = this.prompt): void {
     let added = 0;
     for (const finding of findings) {
       const key = findingKey(finding);
@@ -102,7 +102,9 @@ export class FindingsStore implements vscode.Disposable {
       }
       added += 1;
     }
-    if (added) {
+    const promptChanged = fixPrompt !== this.prompt;
+    this.prompt = fixPrompt;
+    if (added || promptChanged) {
       this.totalCount += added;
       this.findingsChanged.fire();
     }

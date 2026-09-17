@@ -52,7 +52,7 @@ const SCRIPT = `
       body.textContent = hasPrompt
         ? data.prompt
         : (data.running
-            ? 'Reviewing\\u2026 the prompt appears once every agent has reported.'
+            ? 'Reviewing\\u2026 the prompt fills in as each agent reports.'
             : 'Run a review to build a fix-it prompt from its findings.');
       count.textContent = hasPrompt ? data.total + (data.total === 1 ? ' finding' : ' findings') : '';
       copy.disabled = !hasPrompt;

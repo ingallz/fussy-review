@@ -55,6 +55,8 @@ export type ReviewEvent =
       filtered: number;
       kept: number;
       findings: Finding[];
+      /** The fix prompt for the run so far, so the view fills in agent by agent. */
+      fixPrompt: string;
     }
   | { event: 'agent_failed'; agent: string; error: string; quotaExhausted: boolean }
   | { event: 'note'; message: string }

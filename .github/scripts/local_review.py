@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     # stderr, so the NDJSON on stdout stays machine-readable however loud a provider gets.
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
     args = _parse_args(sys.argv[1:] if argv is None else argv)
-    reporter = JsonReporter()
+    reporter = JsonReporter(scope_label=_SCOPE_LABELS[args.scope])
 
     try:
         provider = get_provider()

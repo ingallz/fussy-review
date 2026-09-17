@@ -97,7 +97,7 @@ export class ReviewSession {
       case 'agent_finished':
         statusBar.agentEnded(event.agent);
         progress.finished(event.agent, { kept: event.kept, reported: event.reported, now });
-        store.add(event.findings);
+        store.add(event.findings, event.fixPrompt);
         break;
       case 'agent_failed':
         statusBar.agentEnded(event.agent);

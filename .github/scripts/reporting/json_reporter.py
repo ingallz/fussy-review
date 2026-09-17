@@ -11,6 +11,7 @@ import threading
 from typing import TextIO
 
 from diff_processing.diff_parser import Finding
+from reporting.fix_prompt import render_fix_prompt
 from reporting.progress import AgentReport, NoOpReporter
 
 # Fields of a `Finding` an editor needs. `fingerprint` doubles as a stable id across runs,
@@ -29,9 +30,14 @@ class JsonReporter(NoOpReporter):
     produces interleaved, unparseable lines the moment two agents report at once.
     """
 
-    def __init__(self, stream: TextIO = sys.stdout):
+    def __init__(self, stream: TextIO = sys.stdout, scope_label: str = "the working tree"):
         self._stream = stream
         self._lock = threading.Lock()
+        self._scope_label = scope_label
+        # Kept so every `agent_finished` can carry the prompt for the run so far: the client
+        # shows a usable prompt after the first agent instead of waiting for the last one.
+        self._findings: list[Finding] = []
+        self._findings_lock = threading.Lock()
 
     def _emit(self, event: str, **fields) -> None:
         """Write one JSON line: `{"event": event, **fields}`.
@@ -77,10 +83,16 @@ class JsonReporter(NoOpReporter):
         self._emit("agent_attempt", agent=display, attempt=number, maxAttempts=total, model=model)
 
     def agent_finished(self, report: AgentReport, findings: list[Finding]) -> None:
+        # Rendered under its own lock, not `_lock`: `_emit` takes that one and a re-entry would
+        # deadlock the run on the first agent to report.
+        with self._findings_lock:
+            self._findings.extend(findings)
+            fix_prompt = render_fix_prompt(self._findings, self._scope_label)
         self._emit(
             "agent_finished", agent=report.display, reported=report.reported,
             unmatched=report.unmatched, filtered=report.filtered, kept=report.kept,
             findings=[self._serialize_finding(f) for f in findings],
+            fixPrompt=fix_prompt,
         )
 
     def agent_failed(self, display: str, error: str, quota_exhausted: bool) -> None:
