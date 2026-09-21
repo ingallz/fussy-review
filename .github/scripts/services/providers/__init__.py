@@ -34,8 +34,14 @@ def _load_gemini() -> ModelProvider:
     return GeminiProvider()
 
 
+def _load_antigravity() -> ModelProvider:
+    from .antigravity_provider import AntigravityProvider
+    return AntigravityProvider()
+
+
 # Adding a provider means one entry here plus one in config.KNOWN_PROVIDERS.
 _PROVIDER_FACTORIES = {
     "nvidia": _load_nvidia,
     "gemini": _load_gemini,
+    "antigravity": _load_antigravity,
 }

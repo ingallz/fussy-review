@@ -26,7 +26,21 @@ _NVIDIA_MODELS = [
     ("nvidia/nemotron-3-super-120b-a12b", 25),
 ]
 
-_PROVIDER_MODELS = {"gemini": _GEMINI_MODELS, "nvidia": _NVIDIA_MODELS}
+# Model ids as `agy models` lists them. The CLI bills against its own subscription rather than
+# a per-minute API quota, but each call is a whole agent turn taking a minute or more, so the RPM
+# here paces how many local subprocesses pile up at once.
+_ANTIGRAVITY_MODELS = [
+    ("gemini-3.8-flash-high", 10),
+    ("gemini-3.7-flash-medium", 10),
+    ("claude-sonnet-4-6", 10),
+    ("gpt-oss-120b-medium", 10),
+]
+
+_PROVIDER_MODELS = {
+    "gemini": _GEMINI_MODELS,
+    "nvidia": _NVIDIA_MODELS,
+    "antigravity": _ANTIGRAVITY_MODELS,
+}
 
 # Assumed budget for a model neither the catalog nor MODEL_LADDER_CONFIG gives an RPM for.
 # 10 is a conservative floor picked to sit under every free-tier limit above (5-25 rpm) — revisit

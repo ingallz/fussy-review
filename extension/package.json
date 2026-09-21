@@ -189,10 +189,11 @@
           "type": "string",
           "enum": [
             "gemini",
-            "nvidia"
+            "nvidia",
+            "antigravity"
           ],
           "default": "gemini",
-          "markdownDescription": "Model backend. `gemini` uses Google AI Studio; `nvidia` uses the OpenAI-compatible NVIDIA NIM endpoint. Each keeps its own stored API key — set it with **Fussy Review: Set API Key**."
+          "markdownDescription": "Model backend. `gemini` uses Google AI Studio; `nvidia` uses the OpenAI-compatible NVIDIA NIM endpoint; `antigravity` shells out to the `agy` CLI installed on this machine and needs no API key at all. The two hosted backends each keep their own stored key — set it with **Fussy Review: Set API Key**."
         },
         "fussyReview.model": {
           "type": "string",

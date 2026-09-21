@@ -107,6 +107,12 @@ Findings land in the **Problems panel** as diagnostics (`blocker` → Error, `wa
 
 New, untracked files are included — the change most worth reviewing is the file you just created, and `git diff` alone would not show it.
 
+### Reviewing without an API key
+
+Set `fussyReview.provider` to `antigravity` and the five agents run through the [`agy`](https://antigravity.google/) CLI installed on your machine, on whatever subscription it is signed in with — no key to store, nothing to paste. Each agent is one `agy --print` subprocess held to the review schema by the CLI's own `--json-schema` flag, so the findings arrive in the same shape as from the hosted backends. It is markedly slower — a full agent turn per agent per chunk rather than a single completion — so it suits reviewing one file at a time.
+
+This backend is local-only: a GitHub runner has no `agy` installed, so the Action still needs `gemini` or `nvidia`.
+
 ### Getting started
 
 ```bash

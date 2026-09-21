@@ -20,6 +20,8 @@ const CORE_IMPORTS = ['tenacity', 'pydantic', 'tree_sitter', 'tree_sitter_python
 const PROVIDER_IMPORTS: Record<Provider, string[]> = {
   gemini: ['google.genai'],
   nvidia: ['openai'],
+  // Nothing to import: the CLI is the backend, reached by subprocess rather than an SDK.
+  antigravity: [],
 };
 
 /** Per-provider module list, membership set, and probe script — built once at module load

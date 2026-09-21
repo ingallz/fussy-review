@@ -153,8 +153,8 @@ const PROVIDER_ROWS = rows({
   name: 'provider',
   items: (Object.keys(PROVIDER_KEYS) as (keyof typeof PROVIDER_KEYS)[]).map((key) => ({
     value: key,
-    title: key === 'gemini' ? 'Gemini — Google AI Studio' : 'NVIDIA NIM — NVIDIA Build',
-    blurb: PROVIDER_KEYS[key].env,
+    title: PROVIDER_KEYS[key].title,
+    blurb: PROVIDER_KEYS[key].env || 'no API key needed',
   })),
 });
 
@@ -172,6 +172,9 @@ const MODEL_SUGGESTIONS = Object.values(MODEL_CATALOG)
  * never be an arbitrary string like `__proto__`.
  */
 const MODEL_CATALOG_JSON = JSON.stringify(MODEL_CATALOG);
+
+/** Baked in for the same reason as the catalog above: the key section's per-provider wording. */
+const PROVIDER_KEYS_JSON = JSON.stringify(PROVIDER_KEYS);
 
 const AGENT_ROWS = rows({
   kind: 'checkbox',
@@ -206,9 +209,10 @@ const SCRIPT = `
       .replace(/</g, '&lt;')
       .replace(/>/g, '&gt;')
       .replace(/'/g, '&#39;');
-  let keyStatus = { gemini: false, nvidia: false };
+  let keyStatus = { gemini: false, nvidia: false, antigravity: true };
 
   const MODEL_CATALOG = ${MODEL_CATALOG_JSON};
+  const PROVIDER_KEYS = ${PROVIDER_KEYS_JSON};
   const DEFAULT_MODEL_RPM = ${DEFAULT_MODEL_RPM};
   // The sequential model list this panel edits: order is try-order, first is where a review
   // starts. Rebuilt from the persisted MODEL_LADDER_CONFIG text on every 'state' message.
@@ -340,9 +344,9 @@ const SCRIPT = `
 
   // The label/placeholder/link text describing which provider's key this is.
   function renderKeyLabel(provider, present) {
-    $('#key-label').textContent = provider === 'gemini' ? 'Gemini API key' : 'NVIDIA API key';
+    $('#key-label').textContent = PROVIDER_KEYS[provider].label + ' API key';
     $('#key-input').placeholder = present ? 'A key is stored — type to replace it' : 'Paste your key here';
-    $('#key-link').href = $('#key-link').dataset[provider];
+    $('#key-link').href = PROVIDER_KEYS[provider].keyUrl;
   }
 
   // The present/absent status indicator: its class, its message, and the clear button's visibility.
@@ -357,6 +361,14 @@ const SCRIPT = `
 
   function renderKeySection() {
     const provider = checked('provider') || 'gemini';
+    // A keyless provider has nothing to paste, store or clear, so the whole block goes away
+    // rather than showing an input that would be discarded on save.
+    const keyless = Boolean(PROVIDER_KEYS[provider].keyless);
+    $('#key-section').style.display = keyless ? 'none' : '';
+    $('#key-hint').textContent = keyless
+      ? PROVIDER_KEYS[provider].hint
+      : 'Which backend answers the review. Each provider keeps its own stored key.';
+    if (keyless) return;
     const present = keyStatus[provider];
     renderKeyLabel(provider, present);
     renderKeyStatusDisplay(present);
@@ -456,14 +468,16 @@ export function renderSettingsHtml(rawNonce: string): string {
 
   <fieldset>
     <legend>Model provider</legend>
-    <p class="hint">Which backend answers the review. Each provider keeps its own stored key.</p>
+    <p class="hint" id="key-hint">Which backend answers the review. Each provider keeps its own stored key.</p>
     ${PROVIDER_ROWS}
-    <p style="margin:1rem 0 0.4rem"><label id="key-label" for="key-input">API key</label></p>
-    <input type="password" id="key-input" autocomplete="off" spellcheck="false" />
-    <p id="key-status" class="key-status"></p>
-    <div class="buttons">
-      <a id="key-link" href="#" data-gemini="${escapeAttr(PROVIDER_KEYS.gemini.keyUrl)}" data-nvidia="${escapeAttr(PROVIDER_KEYS.nvidia.keyUrl)}">Get a key</a>
-      <button type="button" class="secondary" id="key-clear">Remove stored key</button>
+    <div id="key-section">
+      <p style="margin:1rem 0 0.4rem"><label id="key-label" for="key-input">API key</label></p>
+      <input type="password" id="key-input" autocomplete="off" spellcheck="false" />
+      <p id="key-status" class="key-status"></p>
+      <div class="buttons">
+        <a id="key-link" href="#">Get a key</a>
+        <button type="button" class="secondary" id="key-clear">Remove stored key</button>
+      </div>
     </div>
   </fieldset>
 

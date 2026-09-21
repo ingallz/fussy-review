@@ -8,21 +8,40 @@
 
 export const CONFIG_SECTION = 'fussyReview';
 
-export type Provider = 'gemini' | 'nvidia';
+export type Provider = 'gemini' | 'nvidia' | 'antigravity';
 
-/** Each provider's key env var, the name shown to the user, and where a key comes from. */
-export const PROVIDER_KEYS: Record<Provider, { env: string; label: string; hint: string; keyUrl: string }> = {
+/**
+ * Each provider's key env var, the name shown to the user, and where a key comes from.
+ *
+ * `keyless` marks a backend that reviews through a locally installed CLI carrying its own
+ * credentials: thre is no key to prompt for, store, or pass through, so every part of the
+ * extension that deals in API keys skips it rather than asking for one that does not exist.
+ */
+export const PROVIDER_KEYS: Record<
+  Provider,
+  { env: string; title: string; label: string; hint: string; keyUrl: string; keyless?: true }
+> = {
   gemini: {
     env: 'GEMINI_API_KEY',
+    title: 'Gemini — Google AI Studio',
     label: 'Google AI Studio',
     hint: 'Paste your Gemini API key from aistudio.google.com',
     keyUrl: 'https://aistudio.google.com/apikey',
   },
   nvidia: {
     env: 'NVIDIA_API_KEY',
+    title: 'NVIDIA NIM — NVIDIA Build',
     label: 'NVIDIA Build',
     hint: 'Paste your nvapi-… key from build.nvidia.com',
     keyUrl: 'https://build.nvidia.com/',
+  },
+  antigravity: {
+    env: '',
+    title: 'Antigravity — local agy CLI',
+    label: 'Antigravity CLI',
+    hint: 'No key needed — reviews run through the agy CLI already installed on this machine',
+    keyUrl: 'https://antigravity.google/',
+    keyless: true,
   },
 };
 
@@ -56,6 +75,12 @@ export const MODEL_CATALOG: Record<Provider, readonly { name: string; rpm: numbe
     { name: 'gemini-3-flash-preview', rpm: 5 },
     { name: 'gemini-3.5-flash-lite', rpm: 15 },
     { name: 'gemini-3.1-flash-lite', rpm: 15 },
+  ],
+  antigravity: [
+    { name: 'gemini-3.8-flash-high', rpm: 10 },
+    { name: 'gemini-3.7-flash-medium', rpm: 10 },
+    { name: 'claude-sonnet-4-6', rpm: 10 },
+    { name: 'gpt-oss-120b-medium', rpm: 10 },
   ],
   nvidia: [
     { name: 'minimaxai/minimax-m3', rpm: 25 },

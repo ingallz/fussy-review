@@ -53,6 +53,9 @@ export async function resolveApiKey(
   context: vscode.ExtensionContext,
   provider: Provider,
 ): Promise<string | undefined> {
+  if (PROVIDER_KEYS[provider].keyless) {
+    return '';
+  }
   const stored = await context.secrets.get(secretKeyFor(provider));
   if (stored) {
     return stored;

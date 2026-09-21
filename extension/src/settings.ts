@@ -133,6 +133,9 @@ export function buildEnv(settings: ReviewSettings, apiKey: string, scriptsDir: s
   const keyEnv = PROVIDER_KEYS[settings.provider].env;
   delete env.GEMINI_API_KEY;
   delete env.NVIDIA_API_KEY;
+  if (!keyEnv) {
+    return env;
+  }
   if (apiKey) {
     env[keyEnv] = apiKey;
   } else if (process.env[keyEnv]) {

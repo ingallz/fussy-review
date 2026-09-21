@@ -17,7 +17,7 @@ from model_catalog import DEFAULT_RPM, models_for
 logger = logging.getLogger(__name__)
 
 # --- Provider and credentials ---
-KNOWN_PROVIDERS = ("gemini", "nvidia")
+KNOWN_PROVIDERS = ("gemini", "nvidia", "antigravity")
 DEFAULT_PROVIDER = "gemini"
 assert DEFAULT_PROVIDER in KNOWN_PROVIDERS
 AI_PROVIDER    = resolve_provider(os.environ.get("AI_PROVIDER", ""), KNOWN_PROVIDERS, DEFAULT_PROVIDER)
@@ -29,6 +29,8 @@ NVIDIA_BASE_URL = os.environ.get("NVIDIA_BASE_URL", "").strip() or "https://inte
 NVIDIA_TEMPERATURE = float_env("NVIDIA_TEMPERATURE", 0.2)
 # Shared by the visible answer and, on reasoning models, the thinking before it.
 NVIDIA_MAX_TOKENS = int_env("NVIDIA_MAX_TOKENS", 16384)
+# The Antigravity CLI reviews with its own credentials, so this names a binary, not a key.
+ANTIGRAVITY_BIN = os.environ.get("ANTIGRAVITY_BIN", "").strip() or "agy"
 
 # --- GitHub target ---
 GITHUB_TOKEN   = os.environ.get("GITHUB_TOKEN", "")

@@ -102,6 +102,10 @@ export class SettingsPanel {
   private async keyStatus(): Promise<Record<Provider, boolean>> {
     const entries = await Promise.all(
       (Object.keys(PROVIDER_KEYS) as Provider[]).map(async (provider) => {
+        // A keyless provider is always "ready": it has no key to store and none to miss.
+        if (PROVIDER_KEYS[provider].keyless) {
+          return [provider, true] as const;
+        }
         const stored = await this.context.secrets.get(`fussyReview.${PROVIDER_KEYS[provider].env}`);
         // An ambient key counts as present: `buildEnv` falls back to it, so reviews would work.
         return [provider, Boolean(stored) || Boolean(process.env[PROVIDER_KEYS[provider].env])] as const;
@@ -137,7 +141,9 @@ export class SettingsPanel {
     }
 
     await writeReviewChoices({ provider, model, modelLadder, agents, minSeverity });
-    const key = typeof message.apiKey === 'string' ? message.apiKey.trim() : '';
+    const key = PROVIDER_KEYS[provider].keyless || typeof message.apiKey !== 'string'
+      ? ''
+      : message.apiKey.trim();
     if (key) {
       await storeApiKey(this.context, provider, key);
     }

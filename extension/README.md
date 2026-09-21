@@ -46,6 +46,7 @@ Reviews never run on their own. Nothing is triggered by saving, and no model cal
 | :--- | :--- |
 | `gemini` (default) | [Google AI Studio](https://aistudio.google.com/) |
 | `nvidia` | [NVIDIA Build](https://build.nvidia.com/) — an `nvapi-…` key |
+| `antigravity` | No key — see [Reviewing through the Antigravity CLI](#reviewing-through-the-antigravity-cli) |
 
 The key goes into VS Code's encrypted `SecretStorage`, not into settings JSON. If you already export `GEMINI_API_KEY` or `NVIDIA_API_KEY` in your environment, the extension uses that and never asks.
 
@@ -78,7 +79,7 @@ The prompt explicitly tells the agent that a finding may be a false positive and
 
 | Setting | Default | Meaning |
 | :--- | :--- | :--- |
-| `fussyReview.provider` | `gemini` | `gemini` or `nvidia` |
+| `fussyReview.provider` | `gemini` | `gemini`, `nvidia`, or `antigravity` |
 | `fussyReview.model` | *(empty)* | Pin a model, e.g. `gemini-3.6-flash`. Empty starts from the strongest in the provider's fallback ladder |
 | `fussyReview.nvidiaBaseUrl` | *(empty)* | Point at a self-hosted NIM container |
 | `fussyReview.agents` | all `true` | Per-agent toggle. Each disabled agent is one fewer model call |
@@ -98,6 +99,21 @@ A full run is `5 agents × chunks` model calls. To spend less:
 - Set `fussyReview.minSeverity` to `warning` or `blocker` — this filters after the call, so it buys signal rather than money.
 
 Findings are cheap to re-check: the model deranks automatically down its fallback ladder on rate limits, so a `429` degrades the review rather than failing it.
+
+---
+
+## Reviewing through the Antigravity CLI
+
+Set `fussyReview.provider` to `antigravity` and reviews run through the [`agy`](https://antigravity.google/) CLI already installed on your machine, against whatever subscription it is signed in with. There is no API key to store — the settings panel hides the key box entirely for this provider.
+
+Each agent becomes one `agy --print` subprocess, constrained to the review schema with the CLI's own `--json-schema` flag, so the free-form agent answer comes back as the same structured result the hosted providers return. Slash-command expansion is disabled for those runs: a diff line starting with `/` would otherwise be read as one of your own commands.
+
+Two things to expect, compared with the hosted backends:
+
+- **It is slower.** A turn is a whole agent run, not a single completion — a minute or more per agent per chunk. Reviewing one file at a time is the comfortable way to use it.
+- **The model names are the CLI's.** `agy models` lists them (`gemini-3.8-flash-high`, `claude-sonnet-4-6`, …); they are not the API model ids the other providers use.
+
+`ANTIGRAVITY_BIN` overrides which binary is invoked, if `agy` is not on your `PATH`.
 
 ---
 
