@@ -10,10 +10,11 @@ parseable.
 import argparse
 import logging
 import os
+import signal
 import sys
 
 from config import DEFAULT_MODEL
-from local_diff import DIFF_SCOPES, GitError, build_diff, repo_root_of
+from local_diff import DIFF_SCOPES, GitError, build_diff, checkout_ref, repo_root_of, resolve_commit
 from reporting import JsonReporter, render_fix_prompt
 from review_engine import review_diff
 from services.providers import get_provider
@@ -39,7 +40,11 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
     )
     parser.add_argument(
         "--base", default="",
-        help="Base ref for --scope branch. Defaults to the first of origin/HEAD, main, master that exists.",
+        help="Base (target) ref for --scope branch. Defaults to the first of origin/HEAD, main, master that exists.",
+    )
+    parser.add_argument(
+        "--head", default="",
+        help="Source ref for --scope branch, reviewed without checking it out. Defaults to HEAD.",
     )
     parser.add_argument(
         "--path", action="append", default=[], dest="paths",
@@ -54,28 +59,41 @@ def _parse_args(argv: list[str]) -> argparse.Namespace:
         ),
     )
     args = parser.parse_args(argv)
+    if args.head and args.scope != "branch":
+        parser.error("--head only applies to --scope branch")
     if args.paths_file:
         with open(args.paths_file, "r", encoding="utf-8") as handle:
             args.paths.extend(line.strip() for line in handle if line.strip())
     return args
 
 
-def _resolve_diff(args: argparse.Namespace) -> tuple[str, str]:
-    """The diff to review and the repository root it came from.
+def _scope_label(args: argparse.Namespace) -> str:
+    if args.scope == "branch" and args.head:
+        return f"the changes on `{args.head}` compared against `{args.base or 'its base'}`"
+    return _SCOPE_LABELS[args.scope]
 
-    Chdir'ing into that root is what lets `code_context` read the current source of every
-    scope the diff touches, and what keeps its path-traversal guard meaningful.
-    """
-    repo_root = repo_root_of(os.path.abspath(args.repo_root))
-    os.chdir(repo_root)
-    return build_diff(args.scope, repo_root, args.base, tuple(args.paths)), repo_root
+
+def _review(diff: str, provider, reporter: JsonReporter, scope_label: str) -> int:
+    try:
+        result = review_diff(diff, provider, reporter, starting_model=DEFAULT_MODEL)
+    except Exception as exc:
+        reporter.run_failed(f"Review failed: {exc}")
+        return 1
+
+    fix_prompt = render_fix_prompt(result.findings, scope_label)
+    reporter.run_finished(result.findings, result.failures, result.quota_exhausted, fix_prompt)
+    return 1 if result.failures else 0
 
 
 def main(argv: list[str] | None = None) -> int:
     # stderr, so the NDJSON on stdout stays machine-readable however loud a provider gets.
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s", stream=sys.stderr)
+    # The extension cancels with SIGTERM, whose default action skips `finally` and would
+    # strand the temporary worktree; exiting normally lets it clean up.
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     args = _parse_args(sys.argv[1:] if argv is None else argv)
-    reporter = JsonReporter(scope_label=_SCOPE_LABELS[args.scope])
+    scope_label = _scope_label(args)
+    reporter = JsonReporter(scope_label=scope_label)
 
     try:
         provider = get_provider()
@@ -83,25 +101,21 @@ def main(argv: list[str] | None = None) -> int:
             raise RuntimeError(
                 f"No API key for {provider.label}. Set {provider.key_env} before reviewing."
             )
-        diff, repo_root = _resolve_diff(args)
+        repo_root = repo_root_of(os.path.abspath(args.repo_root))
+        head = resolve_commit(repo_root, args.head) if args.head else ""
+        diff = build_diff(args.scope, repo_root, args.base, tuple(args.paths), head)
+        reporter.note(f"Reviewing {scope_label} in {repo_root}")
+        if not diff.strip():
+            reporter.run_finished([], 0, 0, "")
+            return 0
+        # Chdir'ing into the tree the diff describes is what lets `code_context` read the
+        # source of every scope it touches, and keeps its path-traversal guard meaningful.
+        with checkout_ref(repo_root, head) as review_root:
+            os.chdir(review_root)
+            return _review(diff, provider, reporter, scope_label)
     except (GitError, ValueError, RuntimeError) as exc:
         reporter.run_failed(str(exc))
         return 1
-
-    reporter.note(f"Reviewing {args.scope} changes in {repo_root}")
-    if not diff.strip():
-        reporter.run_finished([], 0, 0, "")
-        return 0
-
-    try:
-        result = review_diff(diff, provider, reporter, starting_model=DEFAULT_MODEL)
-    except Exception as exc:
-        reporter.run_failed(f"Review failed: {exc}")
-        return 1
-
-    fix_prompt = render_fix_prompt(result.findings, _SCOPE_LABELS[args.scope])
-    reporter.run_finished(result.findings, result.failures, result.quota_exhausted, fix_prompt)
-    return 1 if result.failures else 0
 
 
 if __name__ == "__main__":

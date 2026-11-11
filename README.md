@@ -7,7 +7,7 @@
 Code review powered by **Google Gemini AI** or **NVIDIA NIM** using a **Multi-Agent Architecture (5 Independent AI Reviewers)**, in two places:
 
 - **As a GitHub Action.** Drop it into any repository's workflow and every PR gets an instant, structured review — inline comments, no manual setup beyond an API key.
-- **As a VS Code extension.** The same five agents review your **unstaged changes** locally, before you stage or commit. No GitHub account, token, or pull request involved. See **[Use it in VS Code](#-use-it-in-vs-code)**.
+- **As a VS Code extension.** The same five agents review your **unstaged changes** locally, before you stage or commit. No GitHub account, token, or pull request involved. Or run **Fussy Review: Review Branch Changes (Source → Target)**, pick two branches, and the agents review what the source adds on top of the target — a merge request, reviewed locally without checking it out. See **[Use it in VS Code](#-use-it-in-vs-code)**.
 
 Both run the same engine: the same prompts, the same severity model, the same tree-sitter reference context. Only the diff source and where the findings land differ.
 

@@ -15,7 +15,7 @@ import { clearApiKey, promptForApiKey } from './credentials';
 import { FindingsStore } from './findings-store';
 import { FindingsTreeProvider } from './findings-view';
 import { FixPromptViewProvider } from './fix-prompt-view';
-import { pickWorkspaceFolder, relativeToRepo } from './git';
+import { listBranches, pickWorkspaceFolder, relativeToRepo } from './git';
 import { DependencyError, installDependencies } from './python-env';
 import { ReviewSession } from './review-session';
 import { SettingsPanel } from './settings-panel';
@@ -59,6 +59,35 @@ async function reviewCurrentFile(session: ReviewSession, watcher: ChangeWatcher)
     return;
   }
   await session.review([relativeToRepo(watcher.repoRoot, document.uri)]);
+}
+
+/** Pick a source and a target branch, then review what the source adds — a merge request's diff. */
+async function reviewBranches(session: ReviewSession, watcher: ChangeWatcher): Promise<void> {
+  if (!watcher.repoRoot) {
+    void vscode.window.showErrorMessage('Fussy Review needs an open folder inside a git repository.');
+    return;
+  }
+  let branches: string[];
+  try {
+    branches = await listBranches(watcher.repoRoot);
+  } catch (error) {
+    void vscode.window.showErrorMessage(`Fussy Review: could not list branches: ${String(error)}`);
+    return;
+  }
+  const source = await vscode.window.showQuickPick(branches, {
+    title: 'Fussy Review: source branch (the changes to review)',
+  });
+  if (!source) {
+    return;
+  }
+  const target = await vscode.window.showQuickPick(
+    branches.filter((branch) => branch !== source),
+    { title: `Fussy Review: target branch (${source} will merge into)` },
+  );
+  if (!target) {
+    return;
+  }
+  await session.reviewBranches(source, target);
 }
 
 async function setApiKey(context: vscode.ExtensionContext): Promise<void> {
@@ -163,6 +192,7 @@ export function activate(context: vscode.ExtensionContext): void {
     registerCommand('fussyReview.openSettings', () => SettingsPanel.show(context, outputChannel)),
     registerCommand('fussyReview.review', () => session.review()),
     registerCommand('fussyReview.reviewCurrentFile', () => reviewCurrentFile(session, watcher)),
+    registerCommand('fussyReview.reviewBranches', () => reviewBranches(session, watcher)),
     registerCommand('fussyReview.refresh', () => watcher.refresh()),
     registerCommand('fussyReview.cancel', () => session.cancel()),
     registerCommand('fussyReview.clearFindings', () => store.clear()),

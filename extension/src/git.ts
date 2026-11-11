@@ -145,6 +145,20 @@ export async function unstagedChanges(repoRoot: string): Promise<ChangedFile[]> 
   return [...tracked, ...untracked].sort((a, b) => a.path.localeCompare(b.path));
 }
 
+/** Local and remote-tracking branches, most recently committed first, for picking what to compare. */
+export async function listBranches(repoRoot: string): Promise<string[]> {
+  const output = await git(
+    ['for-each-ref', '--sort=-committerdate', '--format=%(refname:short)%09%(symref)', 'refs/heads', 'refs/remotes'],
+    repoRoot,
+  );
+  // A symbolic ref such as `origin/HEAD` is an alias of another branch in the list, not a branch.
+  return output
+    .split('\n')
+    .map((line) => line.split('\t'))
+    .filter(([ref, symref]) => ref && !symref)
+    .map(([ref]) => ref);
+}
+
 /**
  * The workspace folder a review should run in.
  *

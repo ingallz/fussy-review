@@ -16,7 +16,7 @@ import type { FindingsStore } from './findings-store';
 import type { FixPromptViewProvider } from './fix-prompt-view';
 import { SEVERITIES, type ReviewEvent } from './protocol';
 import { DependencyError, ensureDependencies, resolvePythonEnv, type PythonEnv } from './python-env';
-import { ReviewRunner } from './review-runner';
+import { ReviewRunner, type ReviewRequest } from './review-runner';
 import { readSettings, type ReviewSettings } from './settings';
 import type { ReviewStatusBar } from './status-bar';
 
@@ -119,14 +119,14 @@ export class ReviewSession {
     }
   }
 
-  private reportOutcome(): void {
+  private reportOutcome(subject: string): void {
     const { store } = this.targets;
     const summary = store.summary;
     if (!summary?.finished) {
       return;
     }
     if (store.total === 0) {
-      void vscode.window.showInformationMessage('Fussy Review: no findings in your unstaged changes.');
+      void vscode.window.showInformationMessage(`Fussy Review: no findings in ${subject}.`);
     } else {
       const counts = store.countBySeverity();
       const breakdown = SEVERITIES.filter((severity) => counts[severity])
@@ -201,6 +201,33 @@ export class ReviewSession {
       return;
     }
 
+    await this.execute(
+      { repoRoot, paths },
+      `${inScope.length} file(s) with unstaged changes`,
+      'your unstaged changes',
+    );
+  }
+
+  /** Review what `source` adds on top of `target` — the same diff a merge request shows. */
+  async reviewBranches(source: string, target: string): Promise<void> {
+    if (this.runner.isRunning) {
+      void vscode.window.showWarningMessage('Fussy Review is already running. Cancel it first.');
+      return;
+    }
+    const repoRoot = this.targets.watcher.repoRoot;
+    if (!repoRoot) {
+      void vscode.window.showErrorMessage('Fussy Review needs an open folder inside a git repository.');
+      return;
+    }
+    const label = `${source} → ${target}`;
+    await this.execute({ repoRoot, paths: [], branches: { source, target } }, label, label);
+  }
+
+  private async execute(
+    scope: Pick<ReviewRequest, 'repoRoot' | 'paths' | 'branches'>,
+    title: string,
+    subject: string,
+  ): Promise<void> {
     // Read once and reused for the whole run, so a setting changed mid-review cannot leave
     // the interpreter and the diff budget resolved from different configurations.
     const settings = this.readSettings();
@@ -221,13 +248,13 @@ export class ReviewSession {
       await vscode.window.withProgress(
         {
           location: vscode.ProgressLocation.Notification,
-          title: `Fussy Review: ${inScope.length} file(s) with unstaged changes`,
+          title: `Fussy Review: ${title}`,
           cancellable: true,
         },
         async (progress, token) => {
           const outcome = await this.runner.run(
             prepared.env,
-            { repoRoot, paths, settings, apiKey: prepared.apiKey },
+            { ...scope, settings, apiKey: prepared.apiKey },
             token,
             (event) => {
               this.applyEvent(event);
@@ -258,6 +285,6 @@ export class ReviewSession {
       await vscode.commands.executeCommand('setContext', 'fussyReview.running', false);
     }
 
-    this.reportOutcome();
+    this.reportOutcome(subject);
   }
 }

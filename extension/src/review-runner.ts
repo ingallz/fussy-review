@@ -48,6 +48,8 @@ export interface ReviewRequest {
   repoRoot: string;
   /** Repository-relative paths to restrict the diff to; empty reviews every unstaged change. */
   paths: string[];
+  /** Review what `source` adds on top of `target` instead of the unstaged changes. */
+  branches?: { source: string; target: string };
   settings: ReviewSettings;
   apiKey: string;
 }
@@ -59,7 +61,10 @@ export interface ReviewOutcome {
 }
 
 function buildArgs(request: ReviewRequest, pathsFile: string | undefined): string[] {
-  const args = ['--scope', REVIEW_SCOPE, '--repo-root', request.repoRoot];
+  const args = request.branches
+    ? ['--scope', 'branch', '--base', request.branches.target, '--head', request.branches.source]
+    : ['--scope', REVIEW_SCOPE];
+  args.push('--repo-root', request.repoRoot);
   if (pathsFile) {
     args.push('--paths-file', pathsFile);
   } else {
@@ -218,7 +223,11 @@ export class ReviewRunner {
 
     const pathsFile = await preparePathsFile(request.paths);
     const args = [...PYTHON_UTF8_FLAG, path.join(env.scriptsDir, 'local_review.py'), ...buildArgs(request, pathsFile)];
-    this.log.info(`Reviewing unstaged changes in ${request.repoRoot}`);
+    this.log.info(
+      request.branches
+        ? `Reviewing ${request.branches.source} → ${request.branches.target} in ${request.repoRoot}`
+        : `Reviewing unstaged changes in ${request.repoRoot}`,
+    );
     this.log.debug(`$ ${env.executable} ${args.join(' ')}`);
 
     let child: ChildProcessWithoutNullStreams;

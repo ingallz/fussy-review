@@ -48,6 +48,12 @@
         "category": "Fussy Review"
       },
       {
+        "command": "fussyReview.reviewBranches",
+        "title": "Review Branch Changes (Source → Target)",
+        "category": "Fussy Review",
+        "icon": "$(git-compare)"
+      },
+      {
         "command": "fussyReview.refresh",
         "title": "Refresh Unstaged Changes",
         "category": "Fussy Review",
@@ -126,7 +132,7 @@
     "viewsWelcome": [
       {
         "view": "fussyReview.findings",
-        "contents": "No unstaged changes to review.\n\nEdit a tracked file, or add a new one, and it shows up here.\n\nFirst run? Pick a provider, add your API key, and choose which criteria run:\n[Open Settings](command:fussyReview.openSettings)"
+        "contents": "No unstaged changes to review.\n\nEdit a tracked file, or add a new one, and it shows up here.\n\nOr review a merge request: compare a source branch against a target.\n[Review Branch Changes](command:fussyReview.reviewBranches)\n\nFirst run? Pick a provider, add your API key, and choose which criteria run:\n[Open Settings](command:fussyReview.openSettings)"
       }
     ],
     "menus": {
@@ -134,6 +140,11 @@
         {
           "command": "fussyReview.review",
           "when": "view == fussyReview.findings && !fussyReview.running && fussyReview.hasChanges",
+          "group": "navigation@1"
+        },
+        {
+          "command": "fussyReview.reviewBranches",
+          "when": "view == fussyReview.findings && !fussyReview.running",
           "group": "navigation@1"
         },
         {

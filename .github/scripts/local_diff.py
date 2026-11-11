@@ -7,7 +7,10 @@ what is staged, or what the current branch adds on top of its base.
 
 import logging
 import os
+import shutil
 import subprocess
+import tempfile
+from contextlib import contextmanager
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +50,8 @@ class GitError(RuntimeError):
 def _run_git(repo_root: str, *args: str) -> str:
     """Run one git command in `repo_root` and return its stdout.
 
-    Exit code 1 is success for `git diff`: it means differences were found.
+    Exit code 1 is success for `git diff`: it means differences were found. Anything else
+    must exit 0.
     """
     completed = subprocess.run(
         ("git", *args),
@@ -55,7 +59,7 @@ def _run_git(repo_root: str, *args: str) -> str:
         capture_output=True,
         check=False,
     )
-    if completed.returncode > 1:
+    if completed.returncode > (1 if args[0] == "diff" else 0):
         stderr = completed.stderr.decode("utf-8", errors="replace").strip()
         raise GitError(f"`git {' '.join(args)}` failed: {stderr or f'exit code {completed.returncode}'}")
     return completed.stdout.decode("utf-8", errors="replace")
@@ -65,6 +69,9 @@ def _resolve_base_ref(repo_root: str, configured: str) -> str:
     """The ref the current branch is measured against, verifying it exists first."""
     candidates = (configured,) if configured else _BASE_REF_CANDIDATES
     for candidate in candidates:
+        if candidate.startswith("-"):
+            # A user-typed branch name reaches git as an argument; never let it parse as an option.
+            raise GitError(f"Invalid ref {candidate!r}.")
         completed = subprocess.run(
             ("git", "rev-parse", "--verify", "--quiet", f"{candidate}^{{commit}}"),
             cwd=repo_root,
@@ -74,7 +81,7 @@ def _resolve_base_ref(repo_root: str, configured: str) -> str:
         if completed.returncode == 0:
             return candidate
     tried = ", ".join(candidates)
-    raise GitError(f"Could not resolve a base ref to compare against (tried: {tried}).")
+    raise GitError(f"Could not resolve a ref to compare (tried: {tried}).")
 
 
 def _untracked_files(repo_root: str) -> list[str]:
@@ -114,7 +121,7 @@ def _diff_untracked(repo_root: str, paths: tuple[str, ...]) -> str:
     return "".join(blocks)
 
 
-def _diff_args(scope: str, repo_root: str, base_ref: str) -> tuple[str, ...]:
+def _diff_args(scope: str, repo_root: str, base_ref: str, head_ref: str) -> tuple[str, ...]:
     """The revision selector `git diff` needs for `scope`."""
     if scope == "staged":
         return ("--cached",)
@@ -125,7 +132,8 @@ def _diff_args(scope: str, repo_root: str, base_ref: str) -> tuple[str, ...]:
     if scope == "branch":
         # Triple-dot compares against the merge base, so commits landing on the base
         # branch after this one forked don't show up as this branch's work.
-        return (f"{_resolve_base_ref(repo_root, base_ref)}...HEAD",)
+        head = _resolve_base_ref(repo_root, head_ref) if head_ref else "HEAD"
+        return (f"{_resolve_base_ref(repo_root, base_ref)}...{head}",)
     raise GitError(f"Unknown diff scope {scope!r}; expected one of {', '.join(DIFF_SCOPES)}.")
 
 
@@ -139,13 +147,51 @@ def repo_root_of(path: str) -> str:
     return output
 
 
-def build_diff(scope: str, repo_root: str, base_ref: str = "", paths: tuple[str, ...] = ()) -> str:
+def resolve_commit(repo_root: str, ref: str) -> str:
+    """`ref` pinned to a SHA, so the diff and the checked-out tree cannot drift apart mid-run."""
+    return _run_git(repo_root, "rev-parse", "--verify", f"{_resolve_base_ref(repo_root, ref)}^{{commit}}").strip()
+
+
+@contextmanager
+def checkout_ref(repo_root: str, ref: str):
+    """A directory holding `ref`'s committed tree, so reference context matches the diff.
+
+    Without a ref that is the repository itself. Otherwise a throwaway detached worktree,
+    which leaves the user's checkout and uncommitted work untouched. The caller may chdir
+    into it; the original cwd is restored before it is removed.
+    """
+    if not ref:
+        yield repo_root
+        return
+    commit = resolve_commit(repo_root, ref)
+    original_cwd = os.getcwd()
+    # ponytail: full checkout per review; slow on huge repos, sparse-checkout the diff paths if that bites.
+    worktree = tempfile.mkdtemp(prefix="fussy-review-")
+    try:
+        _run_git(repo_root, "worktree", "add", "--detach", "--quiet", worktree, commit)
+    except GitError:
+        shutil.rmtree(worktree, ignore_errors=True)
+        raise
+    try:
+        yield worktree
+    finally:
+        os.chdir(original_cwd)  # Windows cannot delete a directory that is some process's cwd
+        try:
+            _run_git(repo_root, "worktree", "remove", "--force", worktree)
+        except GitError as exc:
+            # The review already reported its result; a leftover checkout must not overturn it.
+            logger.warning(f"Could not remove temporary worktree {worktree}: {exc}")
+
+
+def build_diff(
+    scope: str, repo_root: str, base_ref: str = "", paths: tuple[str, ...] = (), head_ref: str = ""
+) -> str:
     """The unified diff for `scope`, restricted to `paths` when any are given.
 
     Untracked files are folded in for the scopes that describe uncommitted work; `staged`
     and `branch` are defined by what git already records, so they leave them out.
     """
-    args = ["diff", *_GIT_DIFF_FLAGS, *_diff_args(scope, repo_root, base_ref)]
+    args = ["diff", *_GIT_DIFF_FLAGS, *_diff_args(scope, repo_root, base_ref, head_ref)]
     if paths:
         args.extend(["--", *paths])
 
