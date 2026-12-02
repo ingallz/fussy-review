@@ -156,13 +156,18 @@ function locateEngine(extensionPath: string): { scriptsDir: string; requirements
 
 /** Interpreters worth trying, best first: the explicit setting, then the Python extension's. */
 function interpreterCandidates(configured: string, fromPythonExtension: string): string[] {
+  if (process.platform === 'win32') {
+    return [configured, fromPythonExtension, 'py', 'python'].filter(Boolean);
+  }
   // Versioned names matter: a bare `python3` is often an older system/pyenv Python while
-  // Homebrew installs a newer one only as `python3.X`.
-  const fallbacks =
-    process.platform === 'win32'
-      ? ['py', 'python']
-      : ['python3', 'python3.14', 'python3.13', 'python3.12', 'python3.11', 'python'];
-  return [configured, fromPythonExtension, ...fallbacks].filter(Boolean);
+  // Homebrew installs a newer one only as `python3.X`. The Homebrew dirs are listed by
+  // absolute path because an editor launched from the macOS Dock does not inherit the
+  // shell's PATH, so `/opt/homebrew/bin` is usually missing from it.
+  const versioned = ['python3.14', 'python3.13', 'python3.12', 'python3.11'];
+  const homebrew = ['/opt/homebrew/bin', '/usr/local/bin']
+    .flatMap((dir) => versioned.map((name) => path.join(dir, name)))
+    .filter((candidate) => fs.existsSync(candidate));
+  return [configured, fromPythonExtension, 'python3', ...versioned, ...homebrew, 'python'].filter(Boolean);
 }
 
 /**
