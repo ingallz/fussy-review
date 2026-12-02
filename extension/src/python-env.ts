@@ -297,7 +297,9 @@ export async function installDependencies(
     const executable = bootstrapExecutable ?? (await resolvePythonEnv(context, configuredPath, log, engine)).executable;
     log.info(`Creating virtual environment at ${venvRoot}`);
     await fs.promises.mkdir(context.globalStorageUri.fsPath, { recursive: true });
-    const venvResult = await run(executable, ['-m', 'venv', venvRoot], log, INSTALL_RUN_TIMEOUT_MS);
+    // --clear: a leftover environment whose base Python was uninstalled keeps its dangling
+    // `python` links otherwise, and the pip step below then fails with ENOENT.
+    const venvResult = await run(executable, ['-m', 'venv', '--clear', venvRoot], log, INSTALL_RUN_TIMEOUT_MS);
     if (venvResult.code !== 0) {
       throw new DependencyError(`Could not create a virtual environment: ${venvResult.output}`);
     }
