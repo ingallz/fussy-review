@@ -44,7 +44,11 @@ class AntigravityProvider:
     def __init__(self, binary: str = ANTIGRAVITY_BIN):
         # The resolved path stands in for an API key: `api_key` is what the entrypoints check
         # to fail fast, and here what must exist is the CLI rather than a credential.
-        self.api_key = shutil.which(binary) or ""
+        # ~/.local/bin is where the agy installer puts the CLI, but an editor launched from
+        # the macOS Dock does not inherit the shell PATH that adds it.
+        self.api_key = (
+            shutil.which(binary) or shutil.which(binary, path=str(Path.home() / ".local" / "bin")) or ""
+        )
         self.binary = binary
 
     def generate(self, model: str, system_prompt: str, user_content: str, response_schema: type[T]) -> T:
