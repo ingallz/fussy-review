@@ -156,7 +156,12 @@ function locateEngine(extensionPath: string): { scriptsDir: string; requirements
 
 /** Interpreters worth trying, best first: the explicit setting, then the Python extension's. */
 function interpreterCandidates(configured: string, fromPythonExtension: string): string[] {
-  const fallbacks = process.platform === 'win32' ? ['py', 'python'] : ['python3', 'python'];
+  // Versioned names matter: a bare `python3` is often an older system/pyenv Python while
+  // Homebrew installs a newer one only as `python3.X`.
+  const fallbacks =
+    process.platform === 'win32'
+      ? ['py', 'python']
+      : ['python3', 'python3.14', 'python3.13', 'python3.12', 'python3.11', 'python'];
   return [configured, fromPythonExtension, ...fallbacks].filter(Boolean);
 }
 
